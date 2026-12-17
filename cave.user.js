@@ -45,7 +45,8 @@
     autoHpThreshold = 0.7,
     autoMpThreshold = 0.7;
   const AUTO_RECOVERY_INTERVAL = 5000,
-    AUTO_RECOVERY_SETTINGS_KEY = id + ':recovery-thresholds';
+    AUTO_RECOVERY_SETTINGS_KEY = id + ':recovery-thresholds',
+    AUTO_RECOVERY_ENABLED_KEY = id + ':recovery-enabled';
   function loadAutoRecoveryThresholds() {
     let raw;
     try {
@@ -68,6 +69,11 @@
       autoMpThreshold = saved.mp / 100;
   }
   loadAutoRecoveryThresholds();
+  try {
+    autoRecoveryEnabled = localStorage.getItem(AUTO_RECOVERY_ENABLED_KEY) === '1';
+  } catch (error) {
+    console.warn('[洞府·自动回复] 开关状态读取失败', error);
+  }
   function verifyNotice(text) {
     try {
       if (root?.isConnected && historyEl && info) log(text);
@@ -430,8 +436,12 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
     if (stop || !home() || !root?.isConnected) fail('已暂停');
   }
   function log(text) {
-    info.textContent = text;
+    if (info) info.textContent = text;
     const row = document.createElement('li');
+    if (!historyEl) {
+      console.log('[洞府]', text);
+      return;
+    }
     row.textContent =
       new Date().toLocaleTimeString('zh-CN', { hour12: false }) + '　' + text;
     historyEl.prepend(row);
@@ -455,8 +465,8 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
     const stamp = epoch;
     const run = chain.then(async () => {
       await sleep(Math.max(0, last + 650 - Date.now()));
-      check();
-      if (stamp !== epoch) fail('已切换任务');
+      if (!background) check();
+      if (!background && stamp !== epoch) fail('已切换任务');
       if (background && busy) fail('洞府任务执行中');
       last = Date.now();
       const headers = body ? { 'Content-Type': 'application/json' } : {};
@@ -480,8 +490,8 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
       for (let attempt = 0; ; attempt++) {
         if (attempt) {
           await sleep(attempt * 1500);
-          check();
-          if (stamp !== epoch) fail('已切换任务');
+          if (!background) check();
+          if (!background && stamp !== epoch) fail('已切换任务');
           last = Date.now();
         }
         try {
@@ -497,10 +507,10 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
           });
           raw = await response.text();
         } catch (e) {
-          check();
-          if (stamp !== epoch) fail('已切换任务');
+          if (!background) check();
+          if (!background && stamp !== epoch) fail('已切换任务');
           if (!readOnly) {
-            stop = true;
+            if (!background) stop = true;
             fail('连接中断，提交结果待核对，勿重复执行');
           }
           const reason = e.name === 'TimeoutError' ? '超时' : '连接中断';
@@ -520,11 +530,12 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
           continue;
         }
         if (response.status === 428) {
+          if (background) fail('需要辨符验证，暂不执行自动回复');
           window.dispatchEvent(new Event('daoyou:play-verification-required'));
           verifyNotice('遇到辨符，正在自动验证…');
           const verified = await waitForVerification(90000);
           if (!verified) {
-            stop = true;
+            if (!background) stop = true;
             fail('辨符未通过，请手动完成验证后重新操作');
           }
           verifyNotice('辨符已通过，继续当前操作');
@@ -557,7 +568,7 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
           detail.analysisFinal
         )
           return { refunded: true, message: detail.error };
-        stop = true;
+        if (!background) stop = true;
         fail(
           (readOnly && label ? label : '服务') +
             '返回 ' +
@@ -574,7 +585,7 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
       try {
         b = JSON.parse(raw);
       } catch {
-        stop = true;
+        if (!background) stop = true;
         fail('响应异常，请核对游戏记录');
       }
       if (!response.ok || b.success === false)
@@ -5501,6 +5512,11 @@ article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew]),article[d
   }
   function setAutoRecoveryEnabled(enabled, message) {
     autoRecoveryEnabled = enabled;
+    try {
+      localStorage.setItem(AUTO_RECOVERY_ENABLED_KEY, enabled ? '1' : '0');
+    } catch (error) {
+      console.warn('[洞府·自动回复] 开关状态保存失败', error);
+    }
     clearInterval(autoRecoveryTimer);
     autoRecoveryTimer = 0;
     const button = root?.querySelector('[data-auto-recovery]');
@@ -5569,8 +5585,6 @@ article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew]),article[d
       !autoRecoveryEnabled ||
       autoRecoveryBusy ||
       busy ||
-      !home() ||
-      !root?.isConnected ||
       document.visibilityState !== 'visible'
     )
       return;
@@ -5624,7 +5638,7 @@ article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew]),article[d
       }
     } catch (error) {
       if (error.message === '洞府任务执行中') return;
-      setAutoRecoveryEnabled(false, '自动回血/回蓝已停止 · ' + error.message);
+      log('自动回复暂时失败，保持开启状态 · ' + error.message);
       console.warn('[洞府·自动回复]', error);
     } finally {
       autoRecoveryBusy = false;
@@ -7495,6 +7509,7 @@ article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew]),article[d
   window.addEventListener('daoyou:play-verification-required', () => setTimeout(startVerificationIfNeeded, 50));
   window.addEventListener('pagehide', () => cancelVerificationComputation?.());
   mount();
+  setTimeout(() => setAutoRecoveryEnabled(autoRecoveryEnabled), 0);
 })();
 
 if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && window.top === window.self) {
