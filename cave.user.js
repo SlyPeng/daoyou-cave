@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         万界道友 · 洞府执事
 // @namespace    daoyou.cave
-// @version      2.1.0
+// @version      2.1.1
 // @description  洞府日课、周常、满炉推演、蜃楼幻境与九境云游、闭关冲关、抓宠与仓库快筛
 // @match        https://play.idaoyou.cn/*
 // @match        https://client.daoyou.org/*
@@ -22,7 +22,7 @@
     home = () => /^\/game\/?$/.test(location.pathname);
   if (window[id]) return;
   window[id] = true;
-  document.documentElement.dataset.dyCaveVersion = '2.1.0';
+  document.documentElement.dataset.dyCaveVersion = '2.1.1';
   const uid = () => crypto.randomUUID(),
     sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     sect = '/sects/current/';
@@ -49,10 +49,15 @@
   const VERIFY_MIN_SCORE = 0.5;
   const VERIFY_MIN_MARGIN = 0.09;
   const SEAL_SIZE = 120;
+  const VERIFY_COMPUTE_TIMEOUT = 12000;
+  const VERIFY_SLICE_MS = 6;
+  const VERIFY_MAX_ATTEMPTS = 2;
   let verificationRunning = false;
   let verificationLastSrc = '';
   let verificationLastAt = 0;
   let verificationAttempts = 0;
+  let verificationPaused = false;
+  let cancelVerificationComputation = null;
   function verificationDialog() {
     for (const dialog of document.querySelectorAll('[role="dialog"], dialog[open]')) {
       if (!dialog.getClientRects().length || dialog.getAttribute('aria-hidden') === 'true') continue;
@@ -153,28 +158,35 @@
     }
     return union ? intersection / union : 0;
   }
-  function solveSealPair(alpha) {
+  async function solveSealPair(alpha, checkpoint = () => {}) {
     const boxes = [[70, 13], [170, 13], [20, 114], [120, 114], [220, 114], [20, 202], [120, 202], [220, 202]];
-    const masks = boxes.map(([x, y]) => sealBox(alpha, x, y));
+    const masks = [];
+    for (const [x, y] of boxes) {
+      masks.push(sealBox(alpha, x, y));
+      await checkpoint();
+    }
+    const candidates = [Array(6).fill(0), Array(6).fill(0)];
+    // 同一候选的旋转结果供两个目标共用，不保留数千张中间图。
+    for (let candidate = 0; candidate < 6; candidate++) {
+      for (const flip of [false, true]) for (let degree = 0; degree < 360; degree++) {
+        const rotated = masks[candidate + 2] ? rotateSeal(masks[candidate + 2], degree, flip) : null;
+        for (let target = 0; target < 2; target++) {
+          candidates[target][candidate] = Math.max(candidates[target][candidate], sealIoU(masks[target], rotated));
+        }
+        await checkpoint();
+      }
+    }
     const picks = [], scores = [], margins = [], ranked = [];
     let confident = true;
     for (let target = 0; target < 2; target++) {
-      const candidates = [];
-      for (let candidate = 0; candidate < 6; candidate++) {
-        let best = 0;
-        for (const flip of [false, true]) for (let degree = 0; degree < 360; degree++) {
-          const score = sealIoU(masks[target], rotateSeal(masks[candidate + 2], degree, flip));
-          if (score > best) best = score;
-        }
-        candidates.push(best);
-      }
-      const order = [...candidates.keys()].sort((a, b) => candidates[b] - candidates[a]);
-      const margin = candidates[order[0]] - candidates[order[1]];
+      const values = candidates[target];
+      const order = [...values.keys()].sort((a, b) => values[b] - values[a]);
+      const margin = values[order[0]] - values[order[1]];
       picks.push(order[0] + 1);
       ranked.push(order);
-      scores.push(candidates.map(v => +v.toFixed(3)));
+      scores.push(values.map(v => +v.toFixed(3)));
       margins.push(+margin.toFixed(3));
-      if (candidates[order[0]] < VERIFY_MIN_SCORE || margin < VERIFY_MIN_MARGIN) confident = false;
+      if (values[order[0]] < VERIFY_MIN_SCORE || margin < VERIFY_MIN_MARGIN) confident = false;
     }
     if (picks[0] === picks[1]) {
       const other = ranked[1].find(index => index + 1 !== picks[0]);
@@ -182,6 +194,71 @@
       confident = false;
     }
     return { picks, scores, margins, confident };
+  }
+  function verificationAborted() {
+    return new DOMException('题目已变化或页面已离开', 'AbortError');
+  }
+  function solveSealPairInWorker(alpha, isCurrent) {
+    return new Promise((resolve, reject) => {
+      let worker, url, timeout, poll, settled = false;
+      const cancel = () => finish(verificationAborted());
+      function finish(error, result) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout); clearInterval(poll);
+        if (cancelVerificationComputation === cancel) cancelVerificationComputation = null;
+        worker?.terminate();
+        if (url) URL.revokeObjectURL(url);
+        if (error) reject(error); else resolve(result);
+      }
+      try {
+        const source = `const SEAL_SIZE=${SEAL_SIZE},VERIFY_MIN_SCORE=${VERIFY_MIN_SCORE},VERIFY_MIN_MARGIN=${VERIFY_MIN_MARGIN};
+${[sealBox, normalizeSeal, rotateSeal, sealIoU, solveSealPair].map(fn => fn.toString()).join('\n')}
+self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(event.data)});}catch(error){self.postMessage({error:error.message});}};`;
+        url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+        worker = new Worker(url);
+        cancelVerificationComputation = cancel;
+        worker.onmessage = event => event.data.error
+          ? finish(new Error(event.data.error)) : finish(null, event.data.result);
+        worker.onerror = event => {
+          event.preventDefault();
+          const error = new Error('浏览器无法启用后台识别');
+          error.workerUnavailable = true;
+          finish(error);
+        };
+        worker.onmessageerror = () => finish(new Error('后台识别结果读取失败'));
+        timeout = setTimeout(() => finish(new Error('辨符计算超时，已停止')), VERIFY_COMPUTE_TIMEOUT);
+        poll = setInterval(() => { if (!isCurrent()) cancel(); }, 150);
+        // 保留原数组供 Worker 被浏览器拦截时分片降级，避免转移后读到空数组。
+        const copy = alpha.slice();
+        worker.postMessage(copy, [copy.buffer]);
+      } catch (error) {
+        error.workerUnavailable = true;
+        finish(error);
+      }
+    });
+  }
+  async function solveSealPairTimeSliced(alpha, isCurrent) {
+    const deadline = Date.now() + VERIFY_COMPUTE_TIMEOUT;
+    let lastYield = performance.now();
+    return solveSealPair(alpha, async () => {
+      if (!isCurrent()) throw verificationAborted();
+      if (Date.now() >= deadline) throw new Error('辨符计算超时，已停止');
+      if (performance.now() - lastYield >= VERIFY_SLICE_MS) {
+        await sleep(0);
+        lastYield = performance.now();
+        if (!isCurrent()) throw verificationAborted();
+      }
+    });
+  }
+  async function computeSealPair(alpha, isCurrent) {
+    if (!isCurrent()) throw verificationAborted();
+    try { return await solveSealPairInWorker(alpha, isCurrent); }
+    catch (error) {
+      if (!error.workerUnavailable || !isCurrent()) throw error;
+      verifyNotice('后台识别不可用，正在分片识别…');
+      return solveSealPairTimeSliced(alpha, isCurrent);
+    }
   }
   async function solveVerificationDialog() {
     const started = Date.now();
@@ -195,19 +272,22 @@
       if (!img) { await sleep(200); continue; }
       const now = Date.now();
       if (img.src === lastSrc && now - lastAt < 2500) { await sleep(200); continue; }
-      if (attempts >= 12) return 'too-many';
-      const solved = solveSealPair(readSealAlpha(img));
-      // 即使两个候选的得分很接近，也按最佳候选尝试一次。答错时游戏会换题；
-      // 原版在这里直接判“不确定”并永久跳过同一题图，会一直卡在弹窗上。
+      if (attempts >= VERIFY_MAX_ATTEMPTS) return 'attempt-limit';
+      attempts++;
+      const src = img.src;
+      const isCurrent = () => dialog.isConnected && verificationDialog() === dialog && loadedSealImage(dialog)?.src === src;
+      const solved = await computeSealPair(readSealAlpha(img), isCurrent);
+      if (!isCurrent()) throw verificationAborted();
+      // 即使两个候选的得分很接近，也按最佳候选尝试一次。答错时游戏会换题。
       if (!solved.confident) verifyNotice('辨符置信度较低，按最佳候选尝试点选');
       const buttons = solved.picks.map(n => dialog.querySelector(`button[aria-label="候选符印 ${n}"]`));
       if (buttons.some(button => !button || button.disabled)) { await sleep(200); continue; }
       lastSrc = img.src;
       lastAt = Date.now();
-      attempts++;
       verificationAttempts = attempts;
       buttons[0].click();
       await sleep(120);
+      if (!isCurrent()) throw verificationAborted();
       const first = dialog.querySelector(`button[aria-label="候选符印 ${solved.picks[0]}"]`);
       if (!first || first.getAttribute('aria-pressed') !== 'true') {
         await sleep(300);
@@ -228,14 +308,16 @@
         const nextImg = loadedSealImage(current);
         if (nextImg && nextImg.src !== img.src) { advanced = true; break; }
       }
-      if (!advanced) { verifyNotice('辨符未通过，准备重新识别'); await sleep(500); }
+      if (!advanced) return 'stalled';
+      await sleep(1500);
     }
     return 'timeout';
   }
   function startVerificationIfNeeded() {
     if (verificationRunning) return;
     const dialog = verificationDialog();
-    if (!dialog) { verificationLastSrc = ''; return; }
+    if (!dialog) { verificationLastSrc = ''; verificationPaused = false; return; }
+    if (verificationPaused) return;
     const img = loadedSealImage(dialog);
     if (!img) return;
     const now = Date.now();
@@ -246,10 +328,14 @@
     verificationLastAt = now;
     solveVerificationDialog()
       .then(result => {
-        if (result === 'closed') { verificationLastSrc = ''; verificationAttempts = 0; verifyNotice('辨符已自动通过，继续当前操作'); }
-        else verifyNotice('辨符自动验证暂未完成，稍后自动重试');
+        if (result === 'closed') { verificationLastSrc = ''; verificationAttempts = 0; verificationPaused = false; verifyNotice('辨符已自动通过，继续当前操作'); }
+        else {
+          verificationPaused = true;
+          if (result === 'attempt-limit') verifyNotice('辨符已尝试两题，暂停自动识别，请手动完成');
+          else if (result !== 'uncertain') verifyNotice('辨符自动验证暂未完成，已暂停，请手动完成');
+        }
       })
-      .catch(error => verifyNotice(`辨符自动验证失败：${error.message}`))
+      .catch(error => { verificationPaused = true; verifyNotice(`辨符自动验证已暂停：${error.message}`); })
       .finally(() => { verificationRunning = false; verificationLastAt = Date.now(); });
   }
   async function waitForVerification(timeoutMs = 90000) {
@@ -6993,6 +7079,7 @@ article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew]),article[d
   }).observe(document.body, { childList: true, subtree: true });
   setInterval(() => { try { startVerificationIfNeeded(); } catch { /* 留待下次扫描 */ } }, 700);
   window.addEventListener('daoyou:play-verification-required', () => setTimeout(startVerificationIfNeeded, 50));
+  window.addEventListener('pagehide', () => cancelVerificationComputation?.());
   mount();
 })();
 
