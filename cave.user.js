@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         万界道友 · 洞府执事
 // @namespace    daoyou.cave
-// @version      2.1.1
+// @version      2.1.1.1
 // @description  洞府日课、周常、满炉推演、蜃楼幻境与九境云游、闭关冲关、抓宠与仓库快筛
 // @match        https://play.idaoyou.cn/*
 // @match        https://client.daoyou.org/*
@@ -22,7 +22,7 @@
     home = () => /^\/game\/?$/.test(location.pathname);
   if (window[id]) return;
   window[id] = true;
-  document.documentElement.dataset.dyCaveVersion = '2.1.1';
+  document.documentElement.dataset.dyCaveVersion = '2.1.1.1';
   const uid = () => crypto.randomUUID(),
     sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     sect = '/sects/current/';
@@ -360,6 +360,7 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
     }
     return false;
   }
+  window.dyCaveVerification = Object.freeze({ dialog: verificationDialog, wait: waitForVerification });
   // 战斗自动模式、古魔续波和讨伐领奖后返回。
   (() => {
     'use strict';
@@ -4897,9 +4898,10 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
   const css = `
 article:not([data-dy-scenery]) #dy-ledger{display:none}
 
-body:has(#dy-cave-steward [data-shop-slot] button:enabled) #daoyou-market-auto{display:none}
 #dy-cave-steward [data-shop-slot]{display:flex;flex-wrap:wrap;align-items:center;gap:0 12px;font-size:13px;color:var(--color-ink-secondary)}
 #dy-cave-steward [data-shop-slot] button[aria-pressed=true]{color:var(--color-teal)}
+#dy-cave-steward [data-shop-slot] [data-market-open],#dy-cave-steward [data-shop-slot] [data-market-toggle]{border:1px solid #97805e66;background:transparent;color:inherit;padding:3px 8px;border-radius:6px;cursor:pointer}
+#dy-cave-steward [data-shop-slot] [data-market-toggle]{margin-left:-8px}
 .dy-scenery-toggle{position:absolute;right:14px;top:14px;z-index:2;cursor:pointer;color:var(--color-ink);background:color-mix(in srgb,var(--color-paper) 88%,transparent);border:1px solid #97805e66;padding:5px 11px;font-size:13px;letter-spacing:.12em;border-radius:2px}
 .dy-scenery-toggle:hover{color:var(--color-crimson)}
 article[data-dy-scenery]{
@@ -5022,6 +5024,7 @@ article[data-dy-scenery]{
 #dy-ledger b{font-size:13px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--color-ink-secondary)}
 #dy-ledger [data-state=done]{color:var(--color-teal)}
 #dy-ledger [data-state=todo],#dy-ledger [data-missing]{color:var(--color-crimson)}
+#dy-ledger [data-market-log]{white-space:pre-wrap;overflow-wrap:anywhere;max-height:120px;overflow:auto;font-size:12px;line-height:1.45;color:var(--color-ink-secondary);padding:4px 2px;border-bottom:1px solid var(--rule)}
 #dy-ledger [data-ranks]{display:grid;grid-template-columns:1fr 1fr;gap:4px}
 #dy-ledger [data-ranks] a{flex-direction:column;justify-content:center;background:#ad854815;border:1px solid var(--rule);min-height:45px;font-size:13px}
 #dy-ledger [data-ranks] b{font-weight:700;color:#a36a21;font-size:16px}
@@ -6302,7 +6305,7 @@ article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew]),article[d
   function mountLedger(host) {
     const panel = document.createElement('aside');
     panel.id = 'dy-ledger';
-    panel.innerHTML = '<h2>本周榜单<button type="button">刷新</button></h2><div data-ranks></div><h2>日常</h2><div data-day></div><h2>周常</h2><div data-week></div>';
+    panel.innerHTML = '<h2>本周榜单<button type="button">刷新</button></h2><div data-ranks></div><h2>坊市巡查</h2><div data-market-log>暂无记录</div><h2>日常</h2><div data-day></div><h2>周常</h2><div data-week></div>';
     host.querySelector('#dy-ledger')?.remove();
     host.append(panel);
     const ranks = root.querySelector('[data-ranks]');
@@ -6409,19 +6412,25 @@ article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew]),article[d
     if (!root?.isConnected || !home()) return;
     const slot = root.querySelector('[data-shop-slot]');
     if (!slot) return;
-    const panel = document.querySelector('#daoyou-market-auto');
-    const checkbox = panel?.querySelector('[data-toggle]');
-    const button = slot.querySelector('button');
+    const fullPanel = document.querySelector('#dy-panel');
+    const running = !!window.__dyMarket?.cfg?.enabled;
     const {dyMarketVersion, dyMarketConnection} = document.documentElement.dataset;
+    const openButton = slot.querySelector('[data-market-open]');
+    const toggleButton = slot.querySelector('[data-market-toggle]');
+    const ready = !!fullPanel && !!dyMarketVersion;
+    if (openButton) openButton.disabled = !ready;
+    if (toggleButton) toggleButton.disabled = !ready;
+    if (openButton) openButton.setAttribute('aria-expanded', String(!!fullPanel && !fullPanel.hidden));
+    if (toggleButton) {
+      toggleButton.setAttribute('aria-pressed', String(running));
+      toggleButton.textContent = running ? '自动购买 · 开' : '自动购买 · 关';
+      toggleButton.title = running ? '停止坊市自动购买' : '启动坊市自动购买';
+    }
     const loading = dyMarketConnection === '正在读取角色';
-    button.disabled = !checkbox && (!dyMarketVersion || loading);
-    button.setAttribute('aria-pressed', String(!!checkbox?.checked));
-    const title = checkbox ? '坊市自动购买 · ' + (checkbox.checked ? '开' : '关')
-      : !dyMarketVersion ? '坊市模块未加载' : loading ? '坊市连接中' : '重连坊市';
-    if (button.textContent !== title) button.textContent = title;
     const waiting = [...document.querySelectorAll('dialog[open], [role="dialog"]')].some(dialog =>
       dialog.getClientRects().length && /^(辨符|在线验证)$/.test(dialog.querySelector('h1,h2,h3,[role=heading]')?.textContent.trim()));
-    const text = waiting ? '等待手动辨符' : panel?.querySelector('[data-status]')?.textContent
+    const preview = fullPanel?.querySelector('#dy-next')?.textContent?.replace(/\n/g, ' · ');
+    const text = waiting ? '等待手动辨符' : preview
       || dyMarketConnection || (dyMarketVersion ? '' : '请更新洞府整合版');
     const status = slot.querySelector('span');
     if (status.textContent !== text) status.textContent = text;
@@ -6589,13 +6598,22 @@ article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew]),article[d
       ?.closest('section');
     if (inside) inside.after(root);
     else host.prepend(root);
-    if (location.hostname === 'play.idaoyou.cn') {
+    if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname)) {
       const slot = document.createElement('div');
       slot.dataset.shopSlot = '';
-      slot.innerHTML = '<button type="button" disabled>坊市连接中</button><span role="status"></span>';
-      slot.querySelector('button').onclick = () => {
-        const toggle = document.querySelector('#daoyou-market-auto [data-toggle]');
-        if (toggle) toggle.click();
+      slot.innerHTML = '<button type="button" data-market-open disabled>坊市自动购买清单</button><button type="button" data-market-toggle role="switch" disabled>自动购买 · 关</button><span role="status"></span>';
+      slot.querySelector('[data-market-open]').onclick = () => {
+        const panel = document.querySelector('#dy-panel');
+        if (!panel) { window.dispatchEvent(new Event('dy:market-reconnect')); syncMarket(); return; }
+        panel.hidden = !panel.hidden;
+        if (!panel.hidden) {
+          const body = panel.querySelector('#dy-body');
+          if (body) body.style.display = '';
+        }
+        syncMarket();
+      };
+      slot.querySelector('[data-market-toggle]').onclick = () => {
+        if (window.__dyMarket?.toggleEnabled) window.__dyMarket.toggleEnabled();
         else window.dispatchEvent(new Event('dy:market-reconnect'));
         syncMarket();
       };
@@ -7083,312 +7101,1810 @@ article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew]),article[d
   mount();
 })();
 
-if (location.hostname === 'play.idaoyou.cn' && window.top === window.self) {
+if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && window.top === window.self) {
 
-
-(() => {
+(function () {
   'use strict';
-  const KEY = 'daoyou.market.auto-buy.v2';
-  const INSTANCE = Symbol.for(KEY);
-  if (window[INSTANCE]) return;
-  window[INSTANCE] = true;
-  document.documentElement.dataset.dyMarketVersion = '2.6.2';
-  const API = 'https://api.idaoyou.cn';
-  const INTERVAL = 15000;
-  // 与游戏地图中的开放坊市和普通货架一致；暗巷是独立玩法。
-  const nodes = [
-    ['TN_YUE_01', '越国·太岳山脉', 3], ['TN_YW_01', '元武国', 3],
-    ['TN_XI_01', '溪国·云梦山脉', 3], ['TN_BAICAO_01', '天南·百草集', 3],
-    ['TN_YULING_01', '天南·御灵集', 3], ['TN_BAIQI_01', '天南·百器集', 2],
-    ['LX_INNER_01', '乱星海·天星城', 3], ['LX_OUTER_01', '外星海·奇渊岛', 3],
-    ['DJ_CENTRAL_01', '大晋·晋京', 3],
-  ];
-  const layerNames = { common: '凡市', treasure: '珍宝阁', heaven: '天宝殿' };
-  const shelves = nodes.flatMap(([node, name, count]) =>
-    ['common', 'treasure', 'heaven'].slice(0, count).map(layer => ({ node, name, layer })));
-  const fresh = () => ({ enabled: false, cursor: 0, pending: null, due: {} });
-  let actor, state, panel, timer, busy = false, failures = 0;
-  let message = '已停止';
-  // 在线验证由用户完成；不读取题图、不计算匹配、不自动提交。
-  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-  function verificationDialog() {
-    for (const dialog of document.querySelectorAll('[role="dialog"], dialog[open]')) {
-      if (!dialog.getClientRects().length || dialog.getAttribute('aria-hidden') === 'true') continue;
-      const title = dialog.querySelector('h1,h2,h3,[role="heading"]')?.textContent?.trim();
-      if (title === '辨符' || title === '在线验证') return dialog;
-    }
-    return null;
+  document.documentElement.dataset.dyMarketVersion = '2.1.1.1';
+
+  // ───────────────────────── 常量 ─────────────────────────
+  const VERSION = '2.1.1.1';
+  const STOCK_CAP_OPTIONS = [0, 10, 20, 30, 60, 100];
+  const STOCK_TYPES = ['herb', 'ore', 'tcdb', 'aux', 'monster'];
+  function normalizeStockCap(value) {
+    const n = Number(value);
+    return STOCK_CAP_OPTIONS.includes(n) ? n : (n > 0 ? 10 : 0);
   }
-  async function waitForVerification(timeoutMs = 90000) {
-    const started = Date.now();
-    let requestedAt = 0, sawDialog = false;
-    while (Date.now() - started < timeoutMs) {
-      if (!state.enabled) return false;
-      const dialog = verificationDialog();
-      if (dialog) {
-        sawDialog = true;
-        await wait(250);
+  const RANKS = ['凡品', '灵品', '玄品', '真品', '地品', '天品', '仙品', '神品'];
+  const RANKS_DESC = [...RANKS].reverse();          // 面板按 神→凡 展示，跟游戏品阶表一致
+  const ELEMENTS = ['金', '木', '水', '火', '土', '风', '雷', '冰'];
+  const MATERIAL_TYPES = [
+    { value: 'herb', label: '草药' },
+    { value: 'ore', label: '矿石' },
+    { value: 'tcdb', label: '天材地宝' },
+    { value: 'aux', label: '辅助材料' },
+    { value: 'monster', label: '妖兽材料' },
+    { value: 'seed', label: '灵种' },
+    { value: 'gongfa_manual', label: '功法典籍' },
+    { value: 'skill_manual', label: '神通秘术' },
+  ];
+  /* 描述字词规则的五类可选材料（v0.6.0 起矿石加入，每类各自勾 8 品阶）；
+     灵种（seed）、功法典籍与神通秘术哪怕描述沾字也不扫，防止一开规则就乱买。 */
+  const DESC_TYPES = ['herb', 'tcdb', 'aux', 'monster', 'ore'];
+  const LEGACY_DESC_TYPES = ['herb', 'tcdb', 'aux', 'monster'];   // v0.5.x 描述规则只扫这四类，迁移用
+  /* 描述字词：用户 v0.6.0 给的 35 词清单，整表替换旧 23 词 */
+  const DESC_WORDS = [
+    '洗髓', '淬体', '骨骼', '淬炼肉身', '稳固魂魄', '淬炼神识', '温养神识', '淬炼神魂',
+    '元神', '气血', '血气', '体魄', '肉身', '生机', '回春丹', '绝佳辅材', '淬炼丹胚',
+    '稳固丹基', '疏通经脉', '产量', '调和', '抗毒', '丹毒', '化毒', '法力', '延寿',
+    '寿元', '固本培元', '修为', '修行', '功力', '突破', '瓶颈', '破境', '筑基丹',
+  ];
+  const LAYERS = [
+    { value: 'common', label: '凡市' },
+    { value: 'treasure', label: '珍宝阁' },
+    { value: 'heaven', label: '天宝殿' },
+  ];
+
+  // 每架货8项，每项一整叠：一次勾选多叠，按整叠总价成交
+  const SELECT_PAUSE = { min: 1200, max: 3000 }; // 点选商品到点"购买所选"之间的手速停顿
+
+  // 全服 9 个启用坊市（来自 map.json，black 层不属于坊市货架，不巡航）
+  const NODES = [
+    { id: 'TN_YUE_01', name: '越国·太岳山脉', region: '天南', layers: ['common', 'treasure', 'heaven'] },
+    { id: 'TN_YW_01', name: '元武国', region: '天南', layers: ['common', 'treasure', 'heaven'] },
+    { id: 'TN_XI_01', name: '溪国·云梦山脉', region: '天南', layers: ['common', 'treasure', 'heaven'] },
+    { id: 'TN_BAICAO_01', name: '天南·百草集', region: '天南', layers: ['common', 'treasure', 'heaven'] },
+    { id: 'TN_YULING_01', name: '天南·御灵集', region: '天南', layers: ['common', 'treasure', 'heaven'] },
+    { id: 'TN_BAIQI_01', name: '天南·百器集', region: '天南', layers: ['common', 'treasure'] },
+    { id: 'LX_INNER_01', name: '乱星海·天星城', region: '乱星海', layers: ['common', 'treasure', 'heaven'] },
+    { id: 'LX_OUTER_01', name: '外星海·奇渊岛', region: '乱星海', layers: ['common', 'treasure', 'heaven'] },
+    { id: 'DJ_CENTRAL_01', name: '大晋·晋京', region: '大晋', layers: ['common', 'treasure', 'heaven'] },
+  ];
+
+  // ───────────────────────── 配置 ─────────────────────────
+  const DEFAULT_CFG = {
+    enabled: false,
+    dryRun: false,
+    onlyVisible: false,
+    minSpiritStones: 0,      // 保底灵石：余额低于此值时暂停采购
+    buyMystery: false,
+    apiBase: '',             // 空 = 自动探测；可手动填如 https://api.daoyou.org
+    nodeToggles: Object.fromEntries(NODES.map((n) => [n.id, true])),
+    nameRules: [],           // string[]：物品名字，完全一致才命中
+    nameRanks: [],           // string[]：指定物品名的品阶闸；空 = 不购买（v0.6.1 起，旧配置一次性继承 8 档）
+    nameStockCap: 0,         // 同名同品阶：袋+库总库存上限；0不限，整叠超量跳过
+    typeDrafts: {},          // 保留暂时关掉的分类设置
+    typeRules: [],           // { type, ranks, elementsByRank, maxPrice, stockCap }；ranks 或某档五行为空 = 不购买
+    /* 显式白名单：types={类型:[品阶…]}，words=[]；类型/品阶/字词任一为空 = 不购买。
+       maxPrice是每个材料的单价，严格低于。 */
+    descRule: { enabled: false, types: {}, words: [], maxPrice: 0, stockCap: 0 },
+  };
+
+  const store = (() => {
+    const hasGM = typeof GM_getValue === 'function' && typeof GM_setValue === 'function';
+    return {
+      get(key, def) {
+        try {
+          if (hasGM) return GM_getValue(key, def);
+          const raw = localStorage.getItem('dy_market_' + key);
+          return raw === null ? def : JSON.parse(raw);
+        } catch { return def; }
+      },
+      set(key, value) {
+        try {
+          if (hasGM) GM_setValue(key, value);
+          else localStorage.setItem('dy_market_' + key, JSON.stringify(value));
+        } catch { /* ignore */ }
+      },
+    };
+  })();
+  const cloneCfg = () => JSON.parse(JSON.stringify(DEFAULT_CFG));
+  const cfg = loadCfg();
+  cfg.dryRun = false;
+  cfg.onlyVisible = false;
+  cfg.buyMystery = false;
+  function loadCfg() {
+    try {
+      const saved = store.get('cfg', null);
+      if (saved) {
+        const merged = { ...cloneCfg(), ...JSON.parse(saved) };
+        // 兼容旧版 nameRules: [{keyword, maxPrice}] 格式
+        merged.nameRules = (merged.nameRules || [])
+          .map((r) => (typeof r === 'string' ? r : r && r.keyword))
+          .map((s) => (typeof s === 'string' ? s.trim() : ''))
+          .filter(Boolean);
+        merged.nameRanks = Array.isArray(merged.nameRanks) ? merged.nameRanks.filter((r) => RANKS.includes(r)) : [];
+        merged.nameStockCap = normalizeStockCap(merged.nameStockCap);
+        merged.typeDrafts = merged.typeDrafts && typeof merged.typeDrafts === 'object' && !Array.isArray(merged.typeDrafts) ? merged.typeDrafts : {};
+        // 兼容旧版 typeRules: { type, ranks:[], elements:[] } → 迁移为按品阶存属性
+        merged.typeRules = (merged.typeRules || [])
+          .filter((r) => r && r.type)
+          .map((r) => {
+            const ranks = Array.isArray(r.ranks) ? r.ranks : [];
+            const elementsByRank = { ...(r.elementsByRank || {}) };
+            const flat = Array.isArray(r.elements) ? r.elements : [];
+            if (flat.length) {
+              for (const rank of ranks) {
+                if (!elementsByRank[rank] || !elementsByRank[rank].length) elementsByRank[rank] = [...flat];
+              }
+            }
+            return { type: r.type, ranks, elementsByRank, maxPrice: Math.max(0, Number(r.maxPrice) || 0), stockCap: STOCK_TYPES.includes(r.type) ? normalizeStockCap(r.stockCap) : 0 };
+          });
+        const dr = merged.descRule || {};
+        // 已有 types 结构则按类过滤保留。矿石旧版不扫，迁移不预勾，交给用户显式选择。
+        const oldRanks = Array.isArray(dr.ranks) ? dr.ranks.filter((r) => RANKS.includes(r)) : [];
+        const types = {};
+        if (dr.types && typeof dr.types === 'object' && !Array.isArray(dr.types)) {
+          for (const t of DESC_TYPES) {
+            if (Array.isArray(dr.types[t])) {
+              const rs = [...new Set(dr.types[t].filter((r) => RANKS.includes(r)))];
+              if (rs.length) types[t] = rs;
+            }
+          }
+        } else if (dr.enabled || oldRanks.length || (Array.isArray(dr.words) && dr.words.length)) {
+          for (const t of LEGACY_DESC_TYPES) types[t] = oldRanks.length ? [...oldRanks] : [...RANKS];
+        }
+        merged.descRule = {
+          enabled: !!dr.enabled,
+          types,
+          words: Array.isArray(dr.words) ? [...new Set(dr.words.filter((w) => DESC_WORDS.includes(w)))] : [],
+          maxPrice: Math.max(0, Number(dr.maxPrice) || 0),
+          stockCap: normalizeStockCap(dr.stockCap),
+        };
+        // 升级后购买范围与升级前逐档一致。闸只跑一次：此后用户故意清空不会被刷新回填。
+        if (store.get('logicV061', false) !== true) {
+          if (merged.nameRules.length && !merged.nameRanks.length) merged.nameRanks = [...RANKS];
+          const inherit = (rule) => {
+            if (!rule || typeof rule !== 'object') return;
+            const ranks = Array.isArray(rule.ranks) ? rule.ranks.filter((r) => RANKS.includes(r)) : [];
+            rule.ranks = ranks.length ? ranks : [...RANKS];
+            const ebr = rule.elementsByRank && typeof rule.elementsByRank === 'object' && !Array.isArray(rule.elementsByRank) ? rule.elementsByRank : {};
+            for (const rank of rule.ranks) {
+              const cur = Array.isArray(ebr[rank]) ? ebr[rank].filter((e) => ELEMENTS.includes(e)) : [];
+              ebr[rank] = cur.length ? cur : [...ELEMENTS];
+            }
+            rule.elementsByRank = ebr;
+          };
+          merged.typeRules.forEach(inherit);
+          Object.values(merged.typeDrafts).forEach(inherit);
+          store.set('logicV061', true);
+        }
+        return merged;
+      }
+    } catch { /* 损坏则重置 */ }
+    return cloneCfg();
+  }
+  function saveCfg() { store.set('cfg', JSON.stringify(cfg)); }
+
+  // ───────────────────────── 日志与工具 ─────────────────────────
+  const els = {};
+  let logLines = [];
+  function log(text) {
+    logLines.push(`[${new Date().toLocaleTimeString('zh-CN', { hour12: false })}] ${text}`);
+    if (logLines.length > 300) logLines = logLines.slice(-300);
+    if (els.log) {
+      els.log.textContent = logLines.join('\n');
+      els.log.scrollTop = els.log.scrollHeight;
+    }
+    const renderMarketLog = () => {
+      const marketLog = document.querySelector('#dy-ledger [data-market-log]');
+      if (marketLog) marketLog.textContent = logLines.slice(-12).join('\n');
+    };
+    renderMarketLog();
+    setTimeout(renderMarketLog, 50);
+    console.info('[洞府执事·坊市]', text);
+  }
+  const rand = (min, max) => min + Math.random() * (max - min);
+  // 确定性哈希：同一周期刷新页面后探访时刻不变
+  function hash01(str) {
+    let h = 2166136261;
+    for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return ((h >>> 0) % 100000) / 100000;
+  }
+  const fmtClock = (ms) => {
+    const d = new Date(ms);
+    return d.toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  };
+  const uuid = () => (typeof crypto !== 'undefined' && crypto.randomUUID)
+    ? crypto.randomUUID()
+    : String(Date.now()) + '-' + Math.random().toString(16).slice(2);
+
+  // 优先从页面已发生的 /api/ 资源请求里自动探测，探测不到再用官方默认值。
+  const DETECTED_BASE = (() => {
+    try {
+      const pageOrigin = location.origin;
+      for (const entry of performance.getEntriesByType('resource')) {
+        const m = /^(https?:\/\/[^/]+)\/api\//.exec(entry.name);
+        if (m && m[1] !== pageOrigin) return m[1];
+      }
+    } catch { /* ignore */ }
+    return location.hostname === 'play.idaoyou.cn' ? 'https://api.idaoyou.cn' : 'https://api.daoyou.org';
+  })();
+  function apiBase() {
+    return (cfg.apiBase || DETECTED_BASE).replace(/\/+$/, '');
+  }
+
+  // Retry-After 既可能是秒数，也可能是 HTTP 日期；接口 JSON 偶尔也会带同义字段。
+  function readRetryAfter(res, body, now = Date.now()) {
+    const candidates = [
+      ['header Retry-After', res && res.headers && res.headers.get('Retry-After')],
+      ['body retryAfterSeconds', body && body.retryAfterSeconds],
+      ['body retryAfter', body && body.retryAfter],
+      ['body retry_at', body && body.retry_at],
+      ['body cooldownUntil', body && body.cooldownUntil],
+    ];
+    for (const [source, raw] of candidates) {
+      if (raw == null || raw === '') continue;
+      if (typeof raw === 'number' && Number.isFinite(raw)) {
+        if (raw >= 1e12) return { at: Math.trunc(raw), source };
+        if (raw > 0) return { at: now + Math.ceil(raw * 1000), source };
+      }
+      const text = String(raw).trim();
+      if (/^\d+(?:\.\d+)?$/.test(text)) {
+        const seconds = Number(text);
+        if (seconds >= 1e9) return { at: Math.trunc(seconds), source: source + '(epoch-ms)' };
+        if (seconds > 0) return { at: now + Math.ceil(seconds * 1000), source };
+      }
+      const date = Date.parse(text);
+      if (Number.isFinite(date) && date > now) return { at: date, source };
+    }
+    return { at: 0, source: '' };
+  }
+
+  async function api(url, init) {
+    const full = url.startsWith('/api/') ? apiBase() + url : url;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const res = await fetch(full, { credentials: 'include', cache: 'no-store', ...init });
+      let body = null;
+      try { body = await res.json(); } catch { /* 按 HTTP 状态报错 */ }
+      if (res.status === 428) {
+        window.dispatchEvent(new Event('daoyou:play-verification-required'));
+        const passed = await window.dyCaveVerification?.wait?.(90000);
+        if (!passed) throw new Error('辨符未通过，请手动完成验证后重试');
         continue;
       }
-      if (sawDialog) return true;
-      if (!requestedAt || Date.now() - requestedAt > 3000) {
-        // 坊市脚本用原生 fetch，不会自动派发前端的 428 事件；用游戏自己的事件打开验证弹窗。
-        window.dispatchEvent(new Event('daoyou:play-verification-required'));
-        requestedAt = Date.now();
+      if (!res.ok || !body || body.success === false) {
+        const err = new Error((body && body.error) || `HTTP ${res.status}：响应无效`);
+        err.status = res.status;
+        const retry = readRetryAfter(res, body);
+        err.retryAt = retry.at;
+        err.retryAfterSource = retry.source;
+        throw err;
       }
-      await wait(300);
+      return (body && body.data) || body;
     }
-    return false;
+    throw new Error('辨符通过后请求仍未完成，请重试');
   }
-  function load(id) {
-    try { return { ...fresh(), ...JSON.parse(localStorage.getItem(`${KEY}:${id}`) || '{}') }; }
-    catch { return fresh(); }
+
+  // 每次提交前读余额，三层共享串行事务，不能各拿一份旧余额同时花。
+  async function getSpiritStones() {
+    const data = await api('/api/player/resources?keys=currency');
+    const value = data?.resources?.currency?.data?.spiritStones;
+    if (!Number.isSafeInteger(value) || value < 0) throw new Error('灵石余额无效，本次不购买');
+    return value;
   }
-  function save({ clearPending = false, start = false } = {}) {
-    const previous = load(actor.id);
-    if (previous.pending && !clearPending) state.pending = previous.pending;
-    if (!start && !previous.enabled) state.enabled = false;
-    localStorage.setItem(`${KEY}:${actor.id}`, JSON.stringify(state));
+
+  // 线上前端明确为“整叠价格，本批限购一叠”：请求quantity=1代表一叠，不是一个材料。
+  function itemUnitPrice(item) {
+    return item && Number.isSafeInteger(item.quantity) && item.quantity > 0
+      && Number.isSafeInteger(item.price) && item.price >= 0 ? item.price / item.quantity : Infinity;
   }
-  async function request(path, options = {}) {
-    const response = await fetch(API + path, { credentials: 'include', cache: 'no-store', signal: AbortSignal.timeout(20000), ...options });
-    let body;
-    try { body = await response.json(); } catch { body = {}; }
-    if (!response.ok || body.success === false) {
-      const error = new Error(body.error || `请求失败 (${response.status})`);
-      error.status = response.status;
-      error.retryAfter = response.headers.get('Retry-After');
-      error.code = body.code;
-      throw error;
+
+  // 同类型、同名、同品阶合计袋+库；五行不同仍合计，不让分堆绕过上限。
+  function stockKey(item) {
+    if (!item || typeof item !== 'object') return null;
+    const d = item.instanceData || item;
+    const plant = d.seedSpec && d.seedSpec.plant;
+    const name = String(d.name || (plant && plant.seedName) || item.name || '').trim();
+    const type = item.definitionId === 'seed.v1' ? 'seed' : (d.type || item.type || item.definitionId || '');
+    const rank = d.rank || d.quality || (plant && plant.quality) || item.rank || '';
+    return name && type && rank ? JSON.stringify([type, name, rank]) : null;
+  }
+
+  // 只读实测接口：0起页，每页40堆。必须读齐，页数/总数/ID异常直接失败，不能视为0库存。
+  async function fetchInventoryPages(location, scope, alive) {
+    const query = new URLSearchParams({ location, kind: scope ? 'material' : 'all' });
+    if (scope) {
+      query.set('materialType', scope.type);
+      query.set('minRank', scope.rank);
+      query.set('maxRank', scope.rank);
     }
-    return body.data ?? body;
-  }
-  async function identity() {
-    const p = await request('/api/player/resources?keys=profile,currency');
-    if (!p.cultivatorId) throw new Error('未找到当前角色');
-    return { id: p.cultivatorId, name: p.resources.profile.data.cultivator.name, stones: p.resources.currency.data.spiritStones };
-  }
-  function matches(item) {
-    if (item.isMystery || !Number.isSafeInteger(item.quantity) || item.quantity <= 0 ||
-        !Number.isSafeInteger(item.price) || item.price < 0 || typeof item.name !== 'string') return false;
-    if (item.definitionId === 'equipment.v6') {
-      return item.instanceData?.slot === 'necklace' && Array.isArray(item.instanceData.essenceIds) &&
-        item.instanceData.essenceIds.includes('dao_equipment.essence.naling');
-    }
-    if (item.definitionId) return false;
-    if (item.rank === '玄品') return ['herb', 'monster', 'tcdb', 'aux', 'gongfa_manual'].includes(item.type);
-    if (item.rank === '地品') return ['tcdb', 'gongfa_manual'].includes(item.type);
-    if (item.rank === '仙品') return item.type === 'gongfa_manual';
-    return item.rank === '神品' && item.type === 'seed';
-  }
-  function status(text) { message = text; if (panel) panel.querySelector('[data-status]').textContent = text; }
-  function render() {
-    if (!panel) return;
-    panel.querySelector('[data-name]').textContent = actor.name;
-    panel.querySelector('[data-toggle]').checked = !!state.enabled;
-    panel.querySelector('details').dataset.running = String(!!state.enabled);
-    panel.querySelector('summary').title = '坊市自动购买 · ' + (state.enabled ? '运行中' : '已停止');
-    panel.querySelector('[data-status]').textContent = message;
-  }
-  function schedule(ms = INTERVAL) {
-    clearTimeout(timer);
-    if (state?.enabled) timer = setTimeout(tick, Math.max(INTERVAL, ms));
-  }
-  function stop(text) { state.enabled = false; save(); clearTimeout(timer); status(text); render(); }
-  function nextShelf() {
-    const now = Date.now();
-    for (let offset = 0; offset < shelves.length; offset++) {
-      const index = (state.cursor + offset) % shelves.length;
-      const shelf = shelves[index];
-      if ((state.due[`${shelf.node}:${shelf.layer}`] || 0) <= now) {
-        state.cursor = (index + 1) % shelves.length;
-        return shelf;
+    const read = async (page) => {
+      if (!alive()) throw new Error('任务已变更，取消库存读取');
+      query.set('page', String(page));
+      const data = await api('/api/combat-v6/inventory?' + query);
+      if (!alive()) throw new Error('任务已变更，取消库存读取');
+      if (!data || !Array.isArray(data.items) || !Number.isSafeInteger(data.total) || data.total < 0
+        || data.total > 20000 || data.page !== page) throw new Error('库存分页协议异常，本次不购买');
+      return data;
+    };
+    const first = await read(0);
+    const total = first.total;
+    const list = [];
+    const ids = new Set();
+    const collect = (data, page) => {
+      if (data.total !== total || data.items.length !== Math.min(40, total - page * 40)) {
+        throw new Error('库存分页不完整或读取期间发生变化，本次不购买');
       }
+      for (const item of data.items) {
+        if (!item || !item.id || ids.has(item.id) || !Number.isSafeInteger(item.quantity) || item.quantity < 1) {
+          throw new Error('库存数据重复或数量异常，本次不购买');
+        }
+        if (scope && (item.instanceData?.type !== scope.type || item.instanceData?.rank !== scope.rank)) {
+          throw new Error('库存筛选未按接口约定生效，本次不购买');
+        }
+        ids.add(item.id);
+        list.push(item);
+      }
+    };
+    collect(first, 0);
+    for (let page = 1; page < Math.ceil(total / 40); page++) collect(await read(page), page);
+    if (total > 40) {
+      const again = await read(0);
+      const signature = (rows) => JSON.stringify(rows.map((i) => [i.id, i.quantity, i.revision]));
+      if (again.total !== total || signature(again.items) !== signature(first.items)) {
+        throw new Error('跨页读取时库存变动，本次不购买');
+      }
+    }
+    return list;
+  }
+
+  async function getStockCounts(picks, alive) {
+    const capped = picks.filter((i) => stockCapOf(i) > 0);
+    const counts = new Map();
+    if (!capped.length) return counts;
+    const materialTypes = [...STOCK_TYPES, 'gongfa_manual', 'skill_manual'];
+    // 材料按类型+品阶查询，通常一页；灵种不支持materialType=seed（线上400），走全库。
+    const full = capped.some((i) => !materialTypes.includes(i.type) || !RANKS.includes(i.rank));
+    const scopes = full ? [null] : [...new Map(capped.map((i) => [i.type + '|' + i.rank, { type: i.type, rank: i.rank }])).values()];
+    const bagRows = await fetchInventoryPages('bag', null, alive);
+    const rows = [...bagRows];
+    for (const scope of scopes) rows.push(...await fetchInventoryPages('storage', scope, alive));
+    // 库→袋的移动会同时躲过“先读袋、再读库”：两次都看不到它。读完库再核一遍完整袋签名，
+    // 有任何数量/位置变动就放弃本单，宁可这次不买，也不按漏计库存超上限。
+    if (!alive()) throw new Error('任务已变更，取消库存读取');
+    const bagAgain = await fetchInventoryPages('bag', null, alive);
+    const sig = (list) => JSON.stringify(list.map((i) => [i.id, i.quantity, i.revision])
+      .sort((a, b) => String(a[0]).localeCompare(String(b[0]))));
+    if (sig(bagAgain) !== sig(bagRows)) throw new Error('库存读取期间材料在储物袋/储藏室之间移动，本次不购买，稍后再试');
+    const ids = new Set();
+    for (const item of rows) {
+      if (ids.has(item.id)) throw new Error('物品在袋与库之间移动，本次库存快照无效');
+      ids.add(item.id);
+      const key = stockKey(item);
+      if (!key && (item.definitionId === 'material.v1' || item.definitionId === 'seed.v1')) {
+        throw new Error('材料身份或品阶缺失，本次不购买');
+      }
+      if (key) counts.set(key, (counts.get(key) || 0) + item.quantity);
+    }
+    return counts;
+  }
+
+  // ───────────────────────── 描述与规则匹配 ─────────────────────────
+  /* 货架接口在不同版本里把描述放在不同位置，全试一遍；都没有就返回空串，
+     这样描述规则只会「不命中」，不会因为字段名变了就乱买。 */
+  function descOf(item) {
+    if (!item || typeof item !== 'object') return '';
+    const cands = [
+      item.description,
+      item.desc,
+      item.instanceData && item.instanceData.description,
+      item.meta && item.meta.description,
+      item.details && item.details.description,
+      item.data && item.data.description,
+      item.props && item.props.description,
+      item.material && item.material.description,
+      item.item && item.item.description,
+      item.item && item.item.instanceData && item.item.instanceData.description,
+    ];
+    return cands.filter((s) => typeof s === 'string' && s.trim()).join(' ');
+  }
+
+  /* 返回这件货命中的字词（空数组 = 这条规则不买它）。
+     v0.6.0 显式白名单：启用 + 该类型已勾 + 该类型下此品阶已勾 + 选过字词 + 单价符合，全过才命中。
+     任一维度没选 = 不购买，不再有「不选 = 不限」。 */
+  function descWordsOf(item) {
+    const rule = cfg.descRule;
+    if (!rule || !rule.enabled || !rule.words || !rule.words.length) return [];
+    if (!item || item.isMystery) return [];   // 神秘货描述是伪装文本，不能当购买证据
+    const sel = rule.types && rule.types[item.type];
+    if (!sel || !sel.length) return [];
+    const rank = item.rank || '';
+    if (sel.indexOf(rank) < 0) return [];
+    if (rule.maxPrice > 0 && !(itemUnitPrice(item) < rule.maxPrice)) return [];
+    const hay = descOf(item);
+    if (!hay) return [];
+    return rule.words.filter((w) => hay.includes(w));
+  }
+
+  let descWarned = false;
+  function noteDescAvailability(listings) {
+    if (descWarned || !listings.length) return;
+    if (listings.some((i) => descOf(i))) { descWarned = true; return; }
+    descWarned = true;
+    log('⚠️ 该批货架数据里没有 description 字段，描述字词筛选在这批货里无法命中（不会误买）。可在控制台执行 __dyMarket.descOf(货架数组[0]) 核对字段。');
+  }
+
+  // 选择资格仍是三条独立OR；库存限制是最终安全闸，重叠时取最小已设值。
+  // v0.6.1 全局显式白名单：名字品阶 / 分类品阶 / 分类五行 / 描述类型·品阶·字词，任一没选 = 不购买。
+  function matchingRules(item) {
+    if (!item || !Number.isSafeInteger(item.quantity) || item.quantity < 1
+      || !Number.isFinite(itemUnitPrice(item)) || (item.isMystery && !cfg.buyMystery)) return [];
+    const hits = [];
+    const name = String(item.name || '').trim();
+    const rank = item.rank || '';
+    const nameRanks = cfg.nameRanks || [];
+    if (cfg.nameRules.includes(name) && nameRanks.length && nameRanks.includes(rank)) {
+      hits.push({ label: '名字', cap: normalizeStockCap(cfg.nameStockCap) });
+    }
+    const rule = item.type ? cfg.typeRules.find((r) => r.type === item.type) : null;
+    if (rule) {
+      const priceOk = !(rule.maxPrice > 0) || itemUnitPrice(item) < rule.maxPrice;
+      const rankOk = !!rule.ranks && !!rule.ranks.length && rule.ranks.includes(rank);
+      const want = (rule.elementsByRank && rule.elementsByRank[rank]) || [];
+      const eleOk = !!want.length && !!item.element && want.includes(item.element);
+      if (priceOk && rankOk && eleOk) hits.push({ label: '分类', cap: STOCK_TYPES.includes(item.type) ? normalizeStockCap(rule.stockCap) : 0 });
+    }
+    if (descWordsOf(item).length) hits.push({ label: '描述', cap: normalizeStockCap(cfg.descRule.stockCap) });
+    return hits;
+  }
+  function stockCapOf(item) {
+    const caps = matchingRules(item).map((r) => r.cap).filter((n) => n > 0);
+    return caps.length ? Math.min(...caps) : 0;
+  }
+  function matchListings(listings) {
+    const seen = new Set();
+    return (Array.isArray(listings) ? listings : []).filter((item) => {
+      if (!matchingRules(item).length) return false;
+      const key = item.id != null ? 'id:' + item.id : item;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
+
+  // 只诊断“名字确实在清单里、但三条规则都没命中”的货，避免把普通无关材料刷进日志。
+  function diagnoseNamedListings(listings) {
+    const out = [];
+    for (const item of Array.isArray(listings) ? listings : []) {
+      if (!item || matchingRules(item).length) continue;
+      const name = String(item.name || '').trim();
+      if (!cfg.nameRules.includes(name)) continue;
+      const reasons = [];
+      if (!Number.isSafeInteger(item.quantity) || item.quantity < 1) reasons.push('货架数量为 0 或异常，已售罄/不可购买');
+      if (!Number.isFinite(itemUnitPrice(item))) reasons.push('货架整叠价格或数量异常');
+      if (item.isMystery && !cfg.buyMystery) reasons.push('神秘货未开启，不购买');
+      const ranks = cfg.nameRanks || [];
+      if (!reasons.length && !ranks.length) reasons.push('指定名字命中，但品阶一个也没勾（不选 = 不购买）');
+      if (!reasons.length && !ranks.includes(item.rank || '')) {
+        reasons.push(`指定名字命中，但货架是「${item.rank || '未知品阶'}」，当前只勾选 ${ranks.join('/')}；需补勾该品阶才会购买`);
+      }
+      if (reasons.length) out.push({ item, reason: reasons.join('；') });
+    }
+    return out;
+  }
+
+  // 整叠不可拆：已有53、上限60、货架15，必须跳过而不是伪造quantity=7。
+  function planPurchases(listings, counts, balance, already = new Set()) {
+    const picks = [], skipped = [];
+    const reserved = new Map();
+    let total = 0, units = 0;
+    const budget = Number.isSafeInteger(balance) ? Math.max(0, balance - cfg.minSpiritStones) : 0;
+    for (const item of matchListings(listings)) {
+      const skip = (reason) => skipped.push({ item, reason });
+      if (!item.id) { skip('货架缺少唯一 ID，无法安全下单'); continue; }
+      if (already.has(item.id)) { skip('本批已提交过，不重复下单'); continue; }
+      const cap = stockCapOf(item);
+      const key = stockKey(item);
+      const held = counts && key ? (counts.get(key) || 0) + (reserved.get(key) || 0) : null;
+      if (cap > 0) {
+        if (!counts || !key || item.isMystery) { skip('库存或真实身份无法核实'); continue; }
+        if (held >= cap) { skip(`库存 ${held}/${cap}，已达上限`); continue; }
+        if (held + item.quantity > cap) { skip(`库存 ${held}/${cap}，整叠 ${item.quantity} 个会超量，不能拆买`); continue; }
+      }
+      if (!Number.isSafeInteger(total + item.price) || total + item.price > budget) {
+        skip(`整叠价 ${item.price} 超过可用灵石（已保留保底）`); continue;
+      }
+      picks.push(item);
+      total += item.price; // price是整叠总价，不能再乘quantity
+      units += item.quantity;
+      if (key) reserved.set(key, (reserved.get(key) || 0) + item.quantity);
+    }
+    return { picks, skipped, total, units };
+  }
+
+  // ───────────────── 坊市巡游（按层跟随接口 nextRefresh，一刷新就买） ─────────────────
+  // 游戏刷新大改（game-content/src/market.ts: MARKET_REFRESH_MS，挂钟对齐、每层独立）：
+  //   凡市 common 每 1 小时、珍宝阁 treasure 每 2 小时、天宝殿 heaven 每 6 小时。
+  // 接口每个货架返回 nextRefresh = 本层下次刷新时刻。不再硬编码统一 15 分钟周期：
+  //   每层各盯自己的 nextRefresh，一到刷新点（留 1~3 秒确保服务端翻篇）就立即出发买新货。
+  // 「逛完」只认完整走完该层全部勾选坊市：中断（切后台/停止/刷新页面）不算完成，
+  //   重启或切回前台后会自动把当前货架补上，不漏单。
+  const MARKET_REFRESH_MS = { common: 60 * 60 * 1000, treasure: 2 * 60 * 60 * 1000, heaven: 6 * 60 * 60 * 1000 }; // 与游戏一致；接口 nextRefresh 优先，缺失/不可用时按此兜底
+  const REFRESH_SETTLE_MIN = 1000, REFRESH_SETTLE_MAX = 3000; // 刷新后 1~3 秒出发（确定性随机，确保服务端已翻篇）
+  const RESUME_JITTER_MAX = 8000;          // 启动补逛当前货架的拟人延迟 0~8 秒
+  const HIDDEN_RETRY_MS = 60 * 1000;       // 仅前台模式下处于后台/探测失败时，隔 60 秒复查（切回前台立即重排，不风暴）
+  const MARKET_GAP_MIN = 1000, MARKET_GAP_MAX = 5000; // 同层巡游时坊市之间停顿
+
+  const COOLDOWN_DEFAULT_MS = { rate: 60 * 1000, server: 2 * 60 * 1000, auth: 30 * 60 * 1000, timeout: 30 * 1000, network: 15 * 1000 };
+  const cooling = new Map();   // "node|layer" -> coolUntilMs（兼容既有测试与调度）
+  const shelfCooldownStates = new Map();
+  let accountCoolingUntil = 0;
+  let accountCooldownState = null;
+  const LAYER_VALUES = LAYERS.map((l) => l.value);
+  // v0.5.9 一次性迁移：旧版可能把“有失败坊市”的整层记成已完成，升级后强制重查当前货架一次；
+  // 已经买过的货架由购买账本 marketAttempts_v058 去重，不会重复下单。
+  try {
+    if (store.get('logicV059', false) !== true) {
+      for (const L of LAYER_VALUES) {
+        for (const prefix of ['tourDone_', 'tourDryDone_']) {
+          store.set(prefix + L, -1);
+          store.set(prefix + L + '_signature', '');
+        }
+      }
+      store.set('logicV059', true);
+    }
+  } catch { /* 存储异常则沿用旧完成标记 */ }
+  // 每层独立调度：timer 定时器、token 代次（停止/重排作废）、running 正在逛、
+  //   nextRefresh 本层下次刷新时刻、lastDone 上次完整逛完的货架周期（=该次接口 nextRefresh，持久化）
+  const layerSched = {};
+  for (const L of LAYER_VALUES) {
+    layerSched[L] = {
+      timer: null, token: 0, running: false, nextRefresh: 0, target: 0, immediate: false,
+      lastDone: Number(store.get('tourDone_' + L, -1)) || -1,
+      retryAt: 0, pendingCycle: 0, // 本进程内的“未完成坊市”补查时刻/周期；重启即清空，不会无限重试
+    };
+  }
+  let tourSeq = 0;             // 全局停止/重启代次：作废 visitLayer 里进行中的下单
+  let purchaseQueue = Promise.resolve(); // 停止不释放进行中的事务，后续任务排在其确认之后
+  const dryExtras = new Map();
+  const drySeen = new Set();
+  let drySpent = 0;
+  let dryBucket = 0;
+  const failedShelves = new Map();
+
+  function normalizeCooldownState(raw, now = Date.now()) {
+    if (!raw || !Number.isSafeInteger(raw.until) || raw.until <= now) return null;
+    if (raw.scope !== 'account' && raw.scope !== 'shelf') return null;
+    return {
+      until: raw.until,
+      scope: raw.scope,
+      status: Number.isInteger(raw.status) ? raw.status : 0,
+      source: typeof raw.source === 'string' ? raw.source : '',
+      key: typeof raw.key === 'string' ? raw.key : '',
+      message: typeof raw.message === 'string' ? raw.message : '',
+      retryAfterSource: typeof raw.retryAfterSource === 'string' ? raw.retryAfterSource : '',
+      startedAt: Number.isSafeInteger(raw.startedAt) ? raw.startedAt : now,
+    };
+  }
+  function hydrateCooldowns() {
+    try {
+      const raw = store.get('cooldownsV062', null);
+      const now = Date.now();
+      const account = normalizeCooldownState(raw && raw.account, now);
+      if (account) {
+        accountCooldownState = account;
+        accountCoolingUntil = account.until;
+      }
+      const shelves = raw && raw.shelves && typeof raw.shelves === 'object' && !Array.isArray(raw.shelves) ? raw.shelves : {};
+      for (const [key, value] of Object.entries(shelves)) {
+        const state = normalizeCooldownState(value, now);
+        if (state) {
+          cooling.set(key, state.until);
+          shelfCooldownStates.set(key, state);
+        }
+      }
+    } catch { /* 损坏的退避记录不阻止启动 */ }
+  }
+  function persistCooldowns() {
+    try {
+      const now = Date.now();
+      const shelves = {};
+      for (const [key, state] of shelfCooldownStates) {
+        if (state.until > now) shelves[key] = state;
+        else { shelfCooldownStates.delete(key); cooling.delete(key); }
+      }
+      if (accountCooldownState && accountCooldownState.until <= now) {
+        accountCooldownState = null;
+        accountCoolingUntil = 0;
+      }
+      store.set('cooldownsV062', { account: accountCooldownState, shelves });
+    } catch { /* 存储失败不改变本次内存退避 */ }
+  }
+  function activeAccountCooldown() {
+    if (accountCoolingUntil > Date.now()) {
+      return accountCooldownState || { until: accountCoolingUntil, scope: 'account', status: 0, source: '先前请求', key: '', message: '', retryAfterSource: '', startedAt: accountCoolingUntil };
     }
     return null;
   }
-  async function cycle() {
-    const person = await identity();
-    if (person.id !== actor.id) { stop('角色已切换，请在新角色重新开启'); return; }
-    if (state.pending) { stop('成交未确认，请核对后重新开启'); return; }
-    const shelf = nextShelf();
-    if (!shelf) { const earliest = Math.min(...shelves.map(x => state.due[`${x.node}:${x.layer}`])); status(`所有货架已检查，下次刷新 ${new Date(earliest).toLocaleTimeString()}`); schedule(Math.max(INTERVAL, earliest - Date.now())); return; }
-    save();
-    let data;
-    try { data = await request(`/api/market/${encodeURIComponent(shelf.node)}?layer=${shelf.layer}`); }
-    catch (e) {
-      if ([403, 404, 410].includes(e.status)) {
-        state.due[`${shelf.node}:${shelf.layer}`] = Date.now() + 60 * 60 * 1000; save();
-        status(`${shelf.name} ${layerNames[shelf.layer]}暂不可进入，继续巡查`); schedule(); return;
-      }
-      throw e;
+  function activeShelfCooldown(key) {
+    const until = cooling.get(key) || 0;
+    if (until > Date.now()) {
+      return shelfCooldownStates.get(key) || { until, scope: 'shelf', status: 0, source: key, key, message: '', retryAfterSource: '', startedAt: until };
     }
-    if (!data.access?.allowed) {
-      state.due[`${shelf.node}:${shelf.layer}`] = Number.isFinite(data.nextRefresh) && data.nextRefresh > Date.now() ? data.nextRefresh + 1000 : Date.now() + 60 * 60 * 1000; save();
-      status(`${shelf.name} ${layerNames[shelf.layer]}暂不可进入`); schedule(); return;
-    }
-    if (!Number.isFinite(data.nextRefresh) || Date.now() >= data.nextRefresh) {
-      state.due[`${shelf.node}:${shelf.layer}`] = Date.now() + 30000; save(); schedule(); return;
-    }
-    let remaining = person.stones;
-    const selected = [];
-    for (const item of data.listings) {
-      if (selected.length >= 40 || !matches(item)) continue;
-      if (item.price <= remaining) { selected.push(item); remaining -= item.price; }
-    }
-    if (!selected.length) {
-      state.due[`${shelf.node}:${shelf.layer}`] = data.nextRefresh + 1000; save();
-      status(`${shelf.name} ${layerNames[shelf.layer]}已检查`); schedule(); return;
-    }
-    const payload = { requestId: crypto.randomUUID(), layer: shelf.layer,
-      expectedTotal: selected.reduce((sum, item) => sum + item.price, 0),
-      items: selected.map(item => ({ listingId: item.id, quantity: 1 })) };
-    if (!load(actor.id).enabled) { state.enabled = false; return; }
-    const currentPerson = await identity();
-    if (currentPerson.id !== actor.id) { stop('角色已切换，请在新角色重新开启'); return; }
-    state.pending = { payload, shelf, items: selected.map(i => ({ name: i.name, quantity: i.quantity, price: i.price })), at: Date.now() };
-    save();
-    if (!state.enabled) { state.pending = null; save({ clearPending: true }); return; }
-    try {
-      const result = await request(`/api/market/${encodeURIComponent(shelf.node)}/buy`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
-      });
-      if (!Array.isArray(result.deliveries) || result.totalCost !== payload.expectedTotal ||
-          result.deliveries.length !== payload.items.length ||
-          !payload.items.every(i => result.deliveries.some(d => d.listingId === i.listingId))) {
-        stop('成交回执不完整，请核对后重新开启'); return;
-      }
-      state.pending = null; save({ clearPending: true }); failures = 0;
-      // Revisit this shelf after the other shelves; funds may have been insufficient.
-      state.due[`${shelf.node}:${shelf.layer}`] = data.nextRefresh + 1000; save();
-      status(`${shelf.name}购入 ${result.deliveries.length} 项，花费 ${result.totalCost} 灵石`); schedule();
-    } catch (e) {
-      if (e.status === 428 && e.code === 'PLAY_VERIFICATION_REQUIRED') {
-        state.pending = null; save({ clearPending: true });
-        state.cursor = (state.cursor + shelves.length - 1) % shelves.length; save();
-        status('遇到在线验证，请手动完成；购买已暂停');
-        const passed = await waitForVerification();
-        if (!state.enabled) return;
-        if (!passed) { stop('辨符未通过，请手动完成后重新开启'); return; }
-        status('辨符已通过，继续巡查'); schedule(); return;
-      }
-      if (e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) {
-        state.pending = null; save({ clearPending: true });
-        if (/战斗|占用|锁|繁忙|结算/.test(e.message)) {
-          state.cursor = (state.cursor + shelves.length - 1) % shelves.length; save();
-          status('战斗或结算中，稍后自动恢复'); schedule(30000); return;
-        }
-        if (e.status === 409 && /货架|商品|价格|已购/.test(e.message)) {
-          status('货架变化，稍后重新检查'); schedule(30000); return;
-        }
-        if (/灵石不足|囊中羞涩/.test(e.message)) { status('灵石不足，继续巡查'); schedule(60000); return; }
-        stop(`购买被拒绝：${e.message}`); return;
-      }
-      if (e.status === 429) {
-        state.pending = null; save({ clearPending: true }); failures++;
-        const retry = Number(e.retryAfter);
-        status('触发限流，退避后恢复'); schedule(Math.max(60000, Number.isFinite(retry) ? retry * 1000 : 0, Math.min(600000, 30000 * 2 ** failures))); return;
-      }
-      stop('成交结果未确认，请核对后重新开启');
-    }
+    return null;
   }
-  async function tick() {
-    if (busy || !state?.enabled) return;
-    if (verificationDialog()) { status('等待手动完成在线验证'); schedule(3000); return; }
-    busy = true;
-    try {
-      if (!navigator.locks) { stop('浏览器不支持跨标签互斥'); return; }
-      await navigator.locks.request(`${KEY}:${actor.id}`, { ifAvailable: true }, async lock => {
-        if (!lock) { status('另一标签正在运行'); schedule(30000); return; }
-        state = load(actor.id);
-        if (state.enabled) await cycle();
-      });
-    } catch (e) {
-      failures++;
-      if (e.status === 401 || e.status === 403) stop(`请检查登录：${e.message}`);
-      else { const retry = Number(e.retryAfter); status(`暂时无法读取，稍后重试：${e.message}`); schedule(Math.max(Number.isFinite(retry) ? retry * 1000 : 0, Math.min(600000, 30000 * 2 ** Math.min(failures, 4)))); }
-    } finally { busy = false; }
+  function currentCooldown(key) {
+    const local = activeShelfCooldown(key);
+    const account = activeAccountCooldown();
+    if (!local) return account;
+    if (!account) return local;
+    return account.until >= local.until ? account : local;
   }
-  let connecting = false, retryTimer, retryAt = 0, attempts = 0;
-  function reportConnection(text) {
-    document.documentElement.dataset.dyMarketConnection = text;
-    window.dispatchEvent(new Event('dy:market-status'));
+  hydrateCooldowns();
+
+  function workSignature() {
+    return JSON.stringify([cfg.dryRun, cfg.onlyVisible, cfg.buyMystery, cfg.minSpiritStones, cfg.apiBase,
+      cfg.nodeToggles, cfg.nameRules, cfg.nameRanks, cfg.nameStockCap, cfg.typeRules, cfg.descRule]);
   }
-  function reconnect() {
-    if (panel) {
-      if (!panel.isConnected) document.body.append(panel);
-      render();
+  function doneKey(L) { return (cfg.dryRun ? 'tourDryDone_' : 'tourDone_') + L; }
+  // 试运行的虚拟库存只在本小时（凡市刷新粒度）内有效：同一波里的不同坊市会互相合计，
+  // 过了刷新点就按真实库存重新预演，避免“虚拟已买量”无限累计到以后每天。
+  function resetDryIfNewWave() {
+    if (!cfg.dryRun) return;
+    const bucket = Math.floor(Date.now() / MARKET_REFRESH_MS.common);
+    if (bucket === dryBucket) return;
+    dryBucket = bucket;
+    dryExtras.clear();
+    drySeen.clear();
+    drySpent = 0;
+  }
+
+  const layerLabel = (layer) => (LAYERS.find((l) => l.value === layer) || {}).label || layer;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const nodesWithLayer = (L) => NODES.filter((n) => cfg.nodeToggles[n.id] && n.layers.includes(L));
+
+  // 纯函数：按挂钟周期兜底算本层下次刷新时刻（与游戏 getCycleEndTime 同口径）
+  function computeNextRefresh(layer, now) {
+    const iv = MARKET_REFRESH_MS[layer];
+    return iv ? (Math.floor(now / iv) + 1) * iv : 0;
+  }
+  // 纯函数：给定本层 nextRefresh R（当前货架在 R 被替换）与上次逛完的周期 lastDone，决定何时出发。
+  //   lastDone !== R → 当前货架还没逛过，立即补逛；lastDone === R → 已逛过，等到 R 刷新后立刻买新货。
+  function planLayerTiming(now, R, lastDone) {
+    if (!(R > 0)) return null;
+    if (lastDone !== R) return { immediate: true, target: now };
+    return { immediate: false, target: R };
+  }
+  // 读接口拿本层 nextRefresh（只接受未来时刻）；接口不可用/字段缺失/时刻已过 → 按挂钟兜底
+  async function probeNextRefresh(L) {
+    const node = nodesWithLayer(L).find((n) => (cooling.get(n.id + '|' + L) || 0) <= Date.now());
+    if (node && accountCoolingUntil <= Date.now()) {
+      try {
+        const snap = await api(`/api/market/${node.id}?layer=${L}`);
+        const R = snap && snap.nextRefresh;
+        if (Number.isSafeInteger(R) && R > Date.now()) return R;
+      } catch (err) {
+        const cooldown = coolAfterError(node.id + '|' + L, err);
+        if (cooldown) log(`${layerLabel(L)} 刷新探测失败：${cooldownSummary(cooldown)}`);
+      }
+    }
+    return computeNextRefresh(L, Date.now()); // 一次探测失败就兜底，不连续扫全服重试
+  }
+
+  function scheduleLayer(L, knownRefresh) {
+    const S = layerSched[L];
+    if (S.running) return;                 // 正在逛：逛完自己会重排，不打断也不叠加
+    if (S.timer) { clearTimeout(S.timer); S.timer = null; }
+    const token = ++S.token;               // 作废尚未落地的探测回调/旧定时器
+    if (!cfg.enabled) return;
+    if (!nodesWithLayer(L).length) return; // 该层没有勾选坊市
+    const seq = tourSeq;
+    const signature = workSignature();
+    const savedSignature = store.get(doneKey(L) + '_signature', '');
+    S.lastDone = savedSignature === signature ? Number(store.get(doneKey(L), -1)) : -1;
+    // 仅前台模式下处于后台：不出发，60 秒复查；切回前台 visibilitychange 会立即重排
+    if (cfg.onlyVisible && document.visibilityState !== 'visible') {
+      S.timer = setTimeout(() => { if (cfg.enabled && token === S.token) scheduleLayer(L); }, HIDDEN_RETRY_MS);
+      refreshPreview();
       return;
     }
-    if (!connecting && Date.now() >= retryAt) void init();
-  }
-  window.addEventListener('dy:market-reconnect', reconnect);
-  window.addEventListener('online', reconnect);
-  async function init() {
-    if (connecting || panel) return;
-    clearTimeout(retryTimer);
-    connecting = true;
-    reportConnection('正在读取角色');
-    try {
-      actor = await identity(); state = load(actor.id);
-      if (!state.due || typeof state.due !== 'object' || Array.isArray(state.due)) state.due = {};
-      if (!Number.isInteger(state.cursor) || state.cursor < 0 || state.cursor >= shelves.length) state.cursor = 0;
-      panel = document.createElement('aside');
-      panel.id = 'daoyou-market-auto';
-      panel.innerHTML = '<details><summary aria-label="坊市自动购买（点击展开或收起）"><span data-dot></span>坊市</summary><div class="tm-body"><label><input data-toggle type="checkbox"> 自动购买 · <span data-name></span></label><div data-status role="status"></div></div></details>';
-      const style = document.createElement('style');
-      style.textContent = `
-        #daoyou-market-auto{position:fixed;right:0;top:122px;z-index:20;font:12px/1.45 system-ui,sans-serif;color:#28231e;pointer-events:none}
-        #daoyou-market-auto details{pointer-events:auto;background:#fffaf0;border:1px solid #8c765d;border-right:0;border-radius:9px 0 0 9px;box-shadow:0 2px 8px #0002;overflow:hidden;opacity:.72;transition:opacity .15s}
-        #daoyou-market-auto details:hover,#daoyou-market-auto details:focus-within{opacity:1}
-        #daoyou-market-auto summary{cursor:pointer;list-style:none;display:flex;flex-direction:column;align-items:center;gap:4px;padding:7px 3px;user-select:none;white-space:nowrap;font-size:11px;letter-spacing:.08em;writing-mode:vertical-rl}
-        #daoyou-market-auto summary::-webkit-details-marker{display:none}
-        #daoyou-market-auto details[open] summary{flex-direction:row;padding:5px 8px;writing-mode:horizontal-tb}
-        #daoyou-market-auto [data-dot]{width:6px;height:6px;border-radius:50%;background:#9b8d7a;flex:none}
-        #daoyou-market-auto details[data-running="true"] [data-dot]{background:#2e8b57;box-shadow:0 0 0 2px #2e8b5733}
-        #daoyou-market-auto details[data-running="true"] summary{color:#246b45}
-        #daoyou-market-auto .tm-body{padding:2px 9px 8px;border-top:1px solid #d8c9b4;max-width:min(290px,calc(100vw - 16px))}
-        #daoyou-market-auto label{display:flex;align-items:center;gap:5px;cursor:pointer;white-space:nowrap}
-        #daoyou-market-auto [data-status]{margin-top:4px;color:#7c3429;font-size:11px;line-height:1.35;overflow-wrap:anywhere}
-      `;
-      document.head.append(style); document.body.append(panel);
-      panel.querySelector('[data-toggle]').onchange = async e => {
-        if (!e.target.checked) { stop('已停止'); return; }
-        if (!navigator.locks) { stop('浏览器不支持跨标签互斥'); return; }
-        await navigator.locks.request(`${KEY}:${actor.id}`, { ifAvailable: true }, async lock => {
-          if (!lock) { state.enabled = false; render(); status('购买正在进行，请稍后操作'); return; }
-          state = load(actor.id);
-          if (state.pending) {
-            const detail = state.pending.items.map(i => `${i.name}×${i.quantity}（${i.price}灵石）`).join('、');
-            if (!confirm(`上次成交结果未确认：${state.pending.shelf.name}，${detail}。请先核对货架和背包；已核对并继续？`)) { state.enabled = false; render(); return; }
-            state.pending = null; save({ clearPending: true });
-          }
-          const person = await identity();
-          if (person.id !== actor.id) { stop('角色已切换，请刷新页面'); return; }
-          state.due = {}; state.cursor = 0; state.enabled = true; save({ start: true }); render(); status('已开启，准备巡查');
+    const proceed = (R) => {
+      if (!cfg.enabled || token !== S.token || seq !== tourSeq || signature !== workSignature()) return;
+      if (!(R > 0)) {
+        log(`⚠️ ${layerLabel(L)} 暂时读不到刷新时刻，${HIDDEN_RETRY_MS / 1000} 秒后重试`);
+        S.timer = setTimeout(() => { if (cfg.enabled && token === S.token) scheduleLayer(L); }, HIDDEN_RETRY_MS);
+        refreshPreview();
+        return;
+      }
+      S.nextRefresh = R;
+      if (S.pendingCycle && S.pendingCycle !== R) { S.pendingCycle = 0; S.retryAt = 0; }
+      const partial = S.pendingCycle === R && S.retryAt > 0;
+      const plan = partial ? null : planLayerTiming(Date.now(), R, S.lastDone);
+      const immediate = !partial && plan.immediate;
+      const target = partial
+        ? Math.max(S.retryAt, Date.now() + 1000)
+        : (immediate
+          ? Date.now() + Math.floor(hash01('resume|' + L + '|' + R) * RESUME_JITTER_MAX)
+          : R + REFRESH_SETTLE_MIN + Math.floor(hash01('settle|' + L + '|' + R) * (REFRESH_SETTLE_MAX - REFRESH_SETTLE_MIN)));
+      S.target = Math.max(target, accountCoolingUntil);
+      S.immediate = immediate;
+      const delay = Math.max(0, S.target - Date.now());
+      log(partial
+        ? `🛒 ${layerLabel(L)} 还有未完成坊市，${fmtClock(S.target)} 补查（已买过的不重复下单）`
+        : (immediate
+          ? `🛒 ${layerLabel(L)} 当前货架还没逛，${Math.round(delay / 1000)} 秒后补逛（一刷新就买）`
+          : `🕘 ${layerLabel(L)} 下次刷新 ${fmtClock(R)}，刷新后即刻出发（约 ${Math.max(0, Math.round(delay / 60000))} 分钟后）`));
+      refreshPreview();
+      S.timer = setTimeout(() => {
+        if (!cfg.enabled || token !== S.token || seq !== tourSeq) return;
+        S.timer = null;
+        void runLayerPass(L, token).catch((err) => log('巡游中断：' + err.message)).finally(() => {
+          if (cfg.enabled && token === S.token) scheduleLayer(L, S.lastDone > Date.now() ? S.lastDone : undefined);
         });
-        schedule();
-      };
-      if (state.pending) { state.enabled = false; save(); status('成交未确认，请核对后重新开启'); }
-      else if (state.enabled) { status('已恢复，准备巡查'); schedule(); }
-      render();
-      reportConnection('');
-    } catch (error) {
-      panel?.remove();
-      panel = null;
-      const limited = error.status === 429;
-      const auth = [401,403].includes(error.status);
-      const seconds = Math.max(Number(error.retryAfter) || 0,
-        limited ? 60 : auth ? 30 : Math.min(60, 3 * 2 ** Math.min(attempts++, 5)));
-      retryAt = Date.now() + (limited || error.retryAfter ? seconds * 1000 : 1500);
-      retryTimer = setTimeout(reconnect, seconds * 1000 + 50);
-      const reason = limited ? '请求限流' : auth ? '请检查登录' : '角色读取失败';
-      reportConnection(reason + '，' + seconds + '秒后重试');
+      }, delay);
+    };
+    if (knownRefresh && knownRefresh > 0) proceed(knownRefresh);
+    else probeNextRefresh(L).then(proceed);
+  }
+
+  function scheduleAllLayers() {
+    for (const L of LAYER_VALUES) scheduleLayer(L);
+  }
+
+  async function runLayerPass(L, token) {
+    const S = layerSched[L];
+    const signature = workSignature();
+    const alive = () => cfg.enabled && token === S.token && signature === workSignature()
+      && !(cfg.onlyVisible && document.visibilityState !== 'visible');
+    if (!alive() || S.running) return;
+    S.running = true;
+    refreshPreview();
+    log(`${layerLabel(L)}：按区域检查本轮货架${cfg.dryRun ? '（只读试运行）' : ''}`);
+    const cycles = [];
+    const failures = [];   // 接口/库存/下单失败：本进程不重试，但整层不能记完成
+    const cooled = [];     // 被 30 分钟退避挡住：退避结束后补查
+    let retryAt = 0;
+    try {
+      const nodes = nodesWithLayer(L);
+      for (let idx = 0; idx < nodes.length; idx++) {
+        if (!alive()) return;
+        const node = nodes[idx];
+        const result = await visitLayer({ nodeId: node.id, nodeName: node.name, layer: L, key: node.id + '|' + L });
+        if (!alive()) return;
+        if (result?.failed) failures.push(node.name);
+        else if (result?.cooling) cooled.push(node.name);
+        if (result?.pending) retryAt = Math.max(retryAt, result.until || 0);
+        cycles.push(result?.cycle || computeNextRefresh(L, Date.now()));
+        if (idx < nodes.length - 1) await sleep(rand(MARKET_GAP_MIN, MARKET_GAP_MAX));
+      }
+      if (!alive() || !cycles.length) return;
+      // 记实际访问过的最早周期，不能在结束时探出新周期就误记新货架已买过。
+      const R = Math.min(...cycles);
+      const pending = failures.length + cooled.length;
+      if (!pending) {
+        S.lastDone = R;
+        S.pendingCycle = 0;
+        S.retryAt = 0;
+        store.set(doneKey(L), R);
+        store.set(doneKey(L) + '_signature', signature);
+        log(`${layerLabel(L)}：本轮检查结束，没有失败坊市（全部坊市已核对）`);
+        return;
+      }
+      // 有坊市没核对完就绝不记整层完成。429/5xx 退避中的到退避结束补查；
+      // 其它硬失败等下一轮刷新；用户停止/重启会清掉失败记忆，立即再给一次机会。
+      const now = Date.now();
+      const settle = R + REFRESH_SETTLE_MIN
+        + Math.floor(hash01('retry|' + L + '|' + R) * (REFRESH_SETTLE_MAX - REFRESH_SETTLE_MIN));
+      // 冷却时刻可能远晚于本轮刷新点，不能被 settle 夹断；否则本地 403 会在冷却期内反复空跑。
+      const at = retryAt > now ? retryAt : Math.max(settle, now + 1000);
+      S.pendingCycle = R;
+      S.retryAt = at;
+      const parts = [];
+      if (failures.length) parts.push(`${failures.length} 个坊市访问失败（${failures.join('、')}）`);
+      if (cooled.length) parts.push(`${cooled.length} 个坊市退避跳过（${cooled.join('、')}）`);
+      log(`${layerLabel(L)}：本轮检查结束，${parts.join('，')}；整层未记完成，${fmtClock(Math.max(at, accountCoolingUntil))} 补查未完成坊市`);
     } finally {
-      connecting = false;
+      if (token === S.token) S.running = false;
+      refreshPreview();
     }
   }
-  void init();
+
+  function stopTour() {
+    for (const L of LAYER_VALUES) {
+      const S = layerSched[L];
+      if (S.timer) { clearTimeout(S.timer); S.timer = null; }
+      S.token += 1;
+      S.running = false;
+      S.retryAt = 0;
+      S.pendingCycle = 0;
+    }
+    failedShelves.clear(); // 停止/重启/切后台视为新一段巡游：失败坊市可以再试一次，但冷却不丢
+    tourSeq += 1;
+  }
+  function invalidateWork() {
+    stopTour();
+    dryExtras.clear();
+    drySeen.clear();
+    drySpent = 0;
+    dryBucket = 0;
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') {
+      if (cfg.onlyVisible) stopTour(); // 哪怕很快切回来，旧请求仍不能继续下单
+      refreshPreview();
+      return;
+    }
+    if (cfg.enabled) scheduleAllLayers();
+  });
+  window.addEventListener('pagehide', stopTour);
+
+  function pickSummary(picks) {
+    return picks.map((i) => {
+      const ws = descWordsOf(i);
+      return `${i.name}(${i.rank || '?'}${i.element ? '/' + i.element : ''})×${i.quantity}〔整叠 ${i.price}／单价 ${Number(itemUnitPrice(i).toFixed(2))}〕`
+        + (ws.length ? '〔词:' + ws.join('/') + '〕' : '');
+    }).join('、');
+  }
+
+  function cooldownSourceOf(key) {
+    const cut = key.indexOf('|');
+    const nodeId = cut >= 0 ? key.slice(0, cut) : key;
+    const layer = cut >= 0 ? key.slice(cut + 1) : '';
+    const node = NODES.find((n) => n.id === nodeId);
+    return node ? `${node.name}·${layerLabel(layer)}` : key;
+  }
+  function cooldownSummary(state) {
+    if (!state) return '';
+    const status = state.status ? `HTTP ${state.status}` : '网络错误';
+    const scope = state.scope === 'account' ? '全账号退避' : '本坊市退避';
+    const basis = state.retryAfterSource ? `按 ${state.retryAfterSource}` : '服务未给 Retry-After，用默认退避';
+    return `${scope} ${status}（触发：${state.source || '未知请求'}），${basis}，退避至 ${fmtClock(state.until)}`;
+  }
+  function coolAfterError(key, err) {
+    const now = Date.now();
+    const status = Number.isInteger(err && err.status) ? err.status : 0;
+    const transient = status === 429 || status >= 500;
+    const auth = status === 401 || status === 403;
+    const timeout = status === 408;
+    const network = !status && err && (err.name === 'TypeError' || /fetch|network|Failed to fetch/i.test(String(err.message || '')));
+    let scope = '', base = 0;
+    if (transient) { scope = 'account'; base = status === 429 ? COOLDOWN_DEFAULT_MS.rate : COOLDOWN_DEFAULT_MS.server; }
+    else if (auth) { scope = 'shelf'; base = COOLDOWN_DEFAULT_MS.auth; }
+    else if (timeout) { scope = 'shelf'; base = COOLDOWN_DEFAULT_MS.timeout; }
+    else if (network) { scope = 'shelf'; base = COOLDOWN_DEFAULT_MS.network; }
+    if (!scope) return null;
+    const serverAt = Number.isSafeInteger(err.retryAt) && err.retryAt > now ? err.retryAt : 0;
+    const state = {
+      until: Math.max(now + 1000, serverAt || now + base),
+      scope,
+      status,
+      source: cooldownSourceOf(key),
+      key,
+      message: String((err && err.message) || ''),
+      retryAfterSource: serverAt ? String(err.retryAfterSource || 'Retry-After') : '',
+      startedAt: now,
+    };
+    if (scope === 'account') {
+      accountCoolingUntil = state.until;
+      accountCooldownState = state;
+      cooling.set(key, state.until); // 兼容既有调度/测试；真正范围仍以 accountCooldownState 为准
+    } else {
+      cooling.set(key, state.until);
+      shelfCooldownStates.set(key, state);
+    }
+    persistCooldowns();
+    return state;
+  }
+  const ATTEMPT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+  const ATTEMPT_MAX_KEYS = 500;
+  function pruneAttempts(all, now) {
+    const live = [];
+    for (const [key, record] of Object.entries(all)) {
+      if (!record || !Number.isSafeInteger(record.cycle) || record.cycle < now - ATTEMPT_TTL_MS) {
+        delete all[key];
+        continue;
+      }
+      live.push([key, record]);
+    }
+    if (live.length > ATTEMPT_MAX_KEYS) {
+      live.sort((a, b) => a[1].cycle - b[1].cycle);
+      for (const [key] of live.slice(0, live.length - ATTEMPT_MAX_KEYS)) delete all[key];
+    }
+  }
+  function readAttempts(key, cycle) {
+    const all = store.get('marketAttempts_v058', {});
+    const record = all && all[key];
+    return record && record.cycle === cycle && Array.isArray(record.ids) ? record.ids : [];
+  }
+  function rememberAttempt(key, cycle, picks) {
+    const raw = store.get('marketAttempts_v058', {});
+    const all = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    pruneAttempts(all, Date.now());
+    all[key] = { cycle, ids: [...new Set([...readAttempts(key, cycle), ...picks.map((i) => i.id)])] };
+    store.set('marketAttempts_v058', all);
+    // 存不进去就不提交，避免刷新后忘记已发出的请求。
+    if (picks.some((i) => !readAttempts(key, cycle).includes(i.id))) throw new Error('购买记录无法保存，本单不提交');
+  }
+  // 服务器明确拒单（4xx，非 408；含 429 限流）说明没买成：撤掉“已提交”记录，下一次补查还能再试。
+  function forgetAttempt(key, cycle, picks) {
+    const raw = store.get('marketAttempts_v058', {});
+    const all = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    const record = all[key];
+    if (!record || record.cycle !== cycle || !Array.isArray(record.ids)) return;
+    const drop = new Set(picks.map((i) => i.id));
+    record.ids = record.ids.filter((id) => !drop.has(id));
+    if (!record.ids.length) delete all[key];
+    store.set('marketAttempts_v058', all);
+  }
+
+  async function visitLayer(item) {
+    const { nodeId, layer } = item;
+    const key = item.key || `${nodeId}|${layer}`;
+    const seq = tourSeq;
+    const signature = workSignature();
+    const alive = () => cfg.enabled && seq === tourSeq && signature === workSignature()
+      && cfg.nodeToggles[nodeId] && !(cfg.onlyVisible && document.visibilityState !== 'visible');
+    const execute = async () => {
+      if (!alive()) return;
+      let cycle = computeNextRefresh(layer, Date.now());
+      let attempted = null;
+      try {
+        const cooldown = currentCooldown(key);
+        if (cooldown && cooldown.until > Date.now()) {
+          log(`${item.nodeName || nodeId}·${layerLabel(layer)}：${cooldownSummary(cooldown)}，本轮跳过，退避结束后补查`);
+          return { cycle, pending: true, cooling: true, until: cooldown.until };
+        }
+        const snapshot = await api(`/api/market/${nodeId}?layer=${layer}`);
+        if (!alive()) return;
+        if (!snapshot || !Number.isSafeInteger(snapshot.nextRefresh) || !Array.isArray(snapshot.listings)) {
+          throw new Error('货架协议变更或刷新时间缺失，本次不购买');
+        }
+        cycle = snapshot.nextRefresh;
+        if (cycle <= Date.now()) return { cycle };
+        // 失败记录带上模式+配置签名：试运行失败不该拖累实购，改规则后也应重新尝试。
+        const failed = failedShelves.get(key);
+        if (failed && failed.cycle === cycle && failed.signature === signature) {
+          return { cycle, pending: true, failed: true };
+        }
+        if (snapshot.access?.allowed !== true) {
+          log(`${item.nodeName || nodeId}·${layerLabel(layer)}：${snapshot.access?.reason || '未获准访问'}`);
+          return { cycle };
+        }
+        if (cfg.dryRun) resetDryIfNewWave();
+        const already = new Set(readAttempts(key, cycle));
+        // 账本里有、但服务器货架数量仍大于 0：说明上次 POST 没有成交（5xx/断网可能只丢了回执）。
+        // 已成交的货服务器会返回 quantity=0，因此这里只提醒、不重复下单，且不会误报买成功的货。
+        const heldNamed = [...new Set(snapshot.listings
+          .filter((i) => i && i.quantity > 0 && already.has(i.id) && cfg.nameRules.includes(String(i.name || '').trim()))
+          .map((i) => String(i.name || '').trim()))];
+        if (heldNamed.length) {
+          log(`${item.nodeName || nodeId}·${layerLabel(layer)}：${heldNamed.join('、')} 在本周期购买账本中已有提交记录，`
+            + '但服务器仍显示有货；脚本不会重复下单，请核对库存（上次 5xx/断网可能只丢了成交回执）');
+        }
+        const candidates = matchListings(snapshot.listings).filter((i) => !already.has(i.id)
+          && !(cfg.dryRun && drySeen.has(key + '|' + cycle + '|' + i.id)));
+        // 即使同架还有别的货可买，也要把指定名的漏买原因写出来，避免“买了别的、这个被静默略过”。
+        for (const miss of diagnoseNamedListings(snapshot.listings)) {
+          log(`${item.nodeName || nodeId}·${layerLabel(layer)}：${miss.item.name}：${miss.reason}`);
+        }
+        if (!candidates.length) {
+          log(`${item.nodeName || nodeId}·${layerLabel(layer)}：货架 ${snapshot.listings.length} 件，0 件可买`
+            + (already.size ? `（本周期已提交 ${already.size} 件，不重复）` : '（规则未命中/品阶或单价不符/库存已满）'));
+          return { cycle };
+        }
+        if (cfg.descRule.enabled) noteDescAvailability(snapshot.listings);
+        if (!cfg.dryRun) await sleep(rand(SELECT_PAUSE.min, SELECT_PAUSE.max));
+        if (!alive()) return;
+        // 串行锁覆盖查货架→现查库存→查余额→提交→确认，下一层不能用旧库存。
+        const counts = await getStockCounts(candidates, alive);
+        if (!alive()) return;
+        const balance = await getSpiritStones();
+        if (!alive()) return;
+        if (cycle <= Date.now()) {
+          log(`${item.nodeName || nodeId}·${layerLabel(layer)}：货架已跨刷新边界，放弃旧货架选单，下一轮重新核对`);
+          return { cycle };
+        }
+        if (cfg.dryRun) for (const [stock, qty] of dryExtras) counts.set(stock, (counts.get(stock) || 0) + qty);
+        const plan = planPurchases(candidates, counts, balance - (cfg.dryRun ? drySpent : 0), already);
+        for (const skipped of plan.skipped) {
+          log(`${item.nodeName || nodeId}·${layerLabel(layer)}：${skipped.item.name}：${skipped.reason}`);
+        }
+        if (!plan.picks.length) {
+          log(`${item.nodeName || nodeId}·${layerLabel(layer)}：命中 ${candidates.length} 件，但全部被库存上限/单价/余额挡下，本件不买`);
+          return { cycle };
+        }
+        const summary = pickSummary(plan.picks);
+        if (cfg.dryRun) {
+          log(`[试运行] ${item.nodeName || nodeId}·${layerLabel(layer)}：${plan.picks.length} 叠 / ${plan.units} 个 / ${plan.total} 灵石：${summary}`);
+          drySpent += plan.total;
+          for (const pick of plan.picks) {
+            const stock = stockKey(pick);
+            if (stock) dryExtras.set(stock, (dryExtras.get(stock) || 0) + pick.quantity);
+            drySeen.add(key + '|' + cycle + '|' + pick.id);
+          }
+          return { cycle };
+        }
+        if (!alive()) return;
+        attempted = plan.picks; // 先记在本轮内存中；即使落盘校验失败，catch 也能撤账本
+        rememberAttempt(key, cycle, plan.picks);
+        await buyChunk(nodeId, layer, plan.picks, summary, item.nodeName);
+        return { cycle };
+      } catch (err) {
+        const status = Number.isInteger(err.status) ? err.status : 0;
+        // 明确的 4xx 拒单（含 429 限流、非 408）表示服务端没有处理购买：撤掉“已提交”账本，
+        // 退避结束后补查时还能真正再试。429 不撤会让指定名在退避结束后被当成“已提交”静默略过。
+        const rejected = attempted && status >= 400 && status < 500 && status !== 408;
+        if (rejected) forgetAttempt(key, cycle, attempted);
+        // 5xx/408/断网/回执校验失败：可能已成交也可能没成交，保留账本防重复下单，但必须明确说出来。
+        const uncertain = attempted && !rejected;
+        // 先记服务器退避：即使任务此刻被停止/切后台作废，429/5xx 冷却也要保留，
+        // 否则切回前台会立刻再撞接口。作废只阻止下单，不吞冷却。
+        const cooldown = coolAfterError(key, err);
+        if (!alive()) return { cycle };
+        // 有冷却、且不是“下单后结果不确定”的失败，冷却结束必须能回同一货架真补查；
+        // 若写进 failedShelves，本进程会把该坊市锁到下次刷新，撤了账本也仍然买不到。
+        // 5xx/408/断网若发生在 POST 之后（attempted && uncertain），保留失败记忆，本周期不重复下单。
+        if (!cooldown || (attempted && uncertain)) failedShelves.set(key, { cycle, signature });
+        else failedShelves.delete(key);
+        log(`${item.nodeName || nodeId}·${layerLabel(layer)}：${err.message}`
+          + (cooldown ? '；' + cooldownSummary(cooldown) : '')
+          + (uncertain ? '；成交回执不确定，已保留本周期去重记录以防重复下单，请核对库存；若确实未到账，等本货架刷新后再买' : ''));
+        return { cycle, failed: true, pending: true, until: cooldown ? cooldown.until : 0 };
+      }
+    };
+    const locked = () => {
+      // Web Locks让同源多个标签页的库存读取与成交也互斥；老浏览器至少保证本页三层串行。
+      if (typeof navigator !== 'undefined' && navigator.locks?.request) {
+        return navigator.locks.request('dy-market-purchase-v058', execute);
+      }
+      return execute();
+    };
+    const task = purchaseQueue.then(locked);
+    purchaseQueue = task.catch(() => {});
+    return task;
+  }
+
+  async function buyChunk(nodeId, layer, chunk, summary, nodeName) {
+    const expectedTotal = chunk.reduce((sum, i) => sum + i.price, 0);
+    const result = await api(`/api/market/${nodeId}/buy`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        requestId: uuid(), layer, expectedTotal,
+        items: chunk.map((i) => ({ listingId: i.id, quantity: 1 })), // 每批限购一整叠，绝不能填材料个数
+      }),
+    });
+    const deliveries = result && result.deliveries;
+    if (!Array.isArray(deliveries) || deliveries.length !== chunk.length
+      || result.totalCost !== expectedTotal || chunk.some((pick) => {
+        const rows = deliveries.filter((d) => d.listingId === pick.id);
+        return rows.length !== 1 || rows[0].quantity !== pick.quantity;
+      })) {
+      throw new Error('成交回执与整叠数量/价格不一致，结果待核实；本批不重试，请查看库存');
+    }
+    const units = deliveries.reduce((sum, d) => sum + d.quantity, 0);
+    log(`${nodeName ? nodeName + '·' + layerLabel(layer) + '：' : ''}花费 ${result.totalCost} 灵石，成交 ${deliveries.length} 叠 / ${units} 个：${summary}`);
+    return result;
+  }
+
+  // ───────────────────────── 面板样式 ─────────────────────────
+  function clampPanelCoordinates(left, top, panelWidth, viewportWidth, viewportHeight, headerHeight = 44) {
+    const width = Math.max(0, Number(panelWidth) || 0);
+    const vw = Math.max(1, Number(viewportWidth) || 1);
+    const vh = Math.max(1, Number(viewportHeight) || 1);
+    const head = Math.max(1, Number(headerHeight) || 44);
+    return {
+      left: Math.max(0, Math.min(Number.isFinite(left) ? left : 0, Math.max(0, vw - width))),
+      top: Math.max(0, Math.min(Number.isFinite(top) ? top : 0, Math.max(0, vh - head))),
+    };
+  }
+  function injectStyle() {
+    if (typeof document.getElementById === 'function' && document.getElementById('dy-market-style')) return;
+    const style = document.createElement('style');
+    style.id = 'dy-market-style';
+    style.textContent = `
+#dy-panel{position:fixed;top:88px;right:12px;z-index:99999;width:320px;max-width:calc(100vw - 24px);box-sizing:border-box;max-height:84vh;overflow:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;background:color-mix(in srgb,var(--color-paper) 96%,transparent);color:var(--color-ink);border:1px solid color-mix(in srgb,var(--color-crimson) 28%,#97805e66);border-radius:4px;box-shadow:0 10px 30px rgba(60,43,26,.18);font:12px/1.65 -apple-system,"PingFang SC","Microsoft YaHei",system-ui,serif}
+#dy-panel[hidden]{display:none!important}
+#dy-panel *{box-sizing:border-box}
+#dy-panel a{color:#c9a86a;text-decoration:none;cursor:pointer}
+#dy-panel a:hover{text-decoration:underline}
+#dy-panel input[type=number],#dy-panel input[type=text],#dy-panel textarea,#dy-panel select{background:color-mix(in srgb,var(--color-paper) 92%,white);color:var(--color-ink);border:1px solid #97805e66;border-radius:3px;padding:2px 6px;font-family:inherit;font-size:11px;line-height:1.5;min-width:0}
+#dy-panel input[type=number]:focus,#dy-panel input[type=text]:focus,#dy-panel textarea:focus,#dy-panel select:focus{border-color:var(--color-crimson)}
+#dy-panel :focus-visible{outline:2px solid #b9975b;outline-offset:2px}
+#dy-panel textarea{resize:vertical;max-width:100%}
+#dy-panel button{font:inherit}
+#dy-panel .dym-cap{display:inline-flex;align-items:center;gap:3px;color:#a99e8c;font-size:10px;white-space:nowrap}
+#dy-panel .dym-cap select{width:59px;padding:2px;cursor:pointer}
+#dy-panel .dym-stock-hint{margin-top:8px;padding:5px 7px;border:1px solid #3a3228;border-radius:6px}
+#dy-panel .dym-head{display:flex;align-items:center;gap:7px;padding:8px 12px;background:linear-gradient(90deg,color-mix(in srgb,var(--color-crimson) 10%,var(--color-paper)),var(--color-paper));border-bottom:1px solid #97805e66;border-radius:4px 4px 0 0;cursor:grab;touch-action:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;position:sticky;top:0;z-index:2}
+#dy-panel .dym-head.dym-dragging{cursor:grabbing}
+#dy-panel .dym-title{font-weight:700;font-size:13px;color:var(--color-crimson);letter-spacing:.12em;white-space:nowrap}
+#dy-panel .dym-ver{font-size:10px;color:#8f8578;border:1px solid #4a4034;border-radius:999px;padding:0 6px}
+#dy-panel .dym-min{margin-left:auto;background:none;border:1px solid #55483a;color:#d8cfc0;border-radius:6px;padding:0 8px;line-height:18px;cursor:pointer}
+#dy-panel .dym-body{padding:10px 12px 12px}
+#dy-panel .dym-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#dy-panel .dym-check{display:inline-flex;align-items:center;gap:4px;color:#cfc4b0;cursor:pointer;white-space:nowrap}
+#dy-panel .dym-check input{accent-color:#b9975b;margin:0}
+#dy-panel .dym-grid2{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;margin-top:8px}
+#dy-panel .dym-grid2 label{display:flex;align-items:center;gap:4px;color:#a99e8c;min-width:0}
+#dy-panel .dym-grid2 input{flex:1;min-width:0}
+#dy-panel details.dym-sec{margin-top:8px;border:1px solid #97805e66;border-radius:3px;background:color-mix(in srgb,var(--color-paper) 88%,transparent);overflow:hidden}
+#dy-panel details.dym-sec>summary{padding:6px 9px;cursor:pointer;color:var(--color-ink);background:linear-gradient(90deg,#ad854815,transparent);list-style:none;display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+#dy-panel details.dym-sec>summary::-webkit-details-marker{display:none}
+#dy-panel details.dym-sec>summary:before{content:"▸";color:#8f8578;font-size:10px}
+#dy-panel details.dym-sec[open]>summary:before{content:"▾"}
+#dy-panel .dym-side{margin-left:auto;display:flex;align-items:center;gap:8px}
+#dy-panel .dym-count{color:#8f8578;font-size:10px;font-weight:400}
+#dy-panel .dym-links{display:flex;gap:8px;font-size:10px}
+#dy-panel .dym-pad{padding:8px 9px 9px}
+#dy-panel .dym-sub{color:#8f8578;font-size:11px;margin:7px 0 4px;display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+#dy-panel .dym-chips{display:flex;flex-wrap:wrap;gap:4px}
+#dy-panel .dym-chip{display:inline-flex;align-items:center;padding:1px 7px;border:1px solid #4a4034;border-radius:999px;background:#211d17;color:#b0a48f;cursor:pointer;font-size:11px;user-select:none;transition:.12s}
+#dy-panel .dym-chip input{display:none}
+#dy-panel .dym-chip:hover{border-color:#6b5b45;color:#d8cfc0}
+#dy-panel .dym-chip.on{border-color:#b9975b;background:#3a2e1c;color:#f3e3bb}
+#dy-panel .dym-chip-xs{font-size:10px;padding:0 6px}
+#dy-panel .dym-desctype{display:flex;align-items:flex-start;gap:6px;margin-top:5px}
+#dy-panel .dym-desctype>.dym-check{flex:0 0 auto;padding-top:1px}
+#dy-panel .dym-desctype .dym-chips{flex:1 1 auto}
+#dy-panel .dym-desctype.off .dym-chips{opacity:.55}
+#dy-panel .dym-nodes{display:grid;grid-template-columns:1fr 1fr;gap:2px 8px}
+#dy-panel .dym-nodes label{display:flex;align-items:center;gap:4px;color:#bfb49f;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#dy-panel .dym-nodes input{accent-color:#b9975b;margin:0;flex:none}
+#dy-panel .dym-region{grid-column:1/-1;color:#8f8578;font-size:10px;margin-top:3px}
+#dy-panel details.dym-type{border:1px solid #352e25;border-radius:8px;margin-top:6px;background:#1c1914;overflow:hidden}
+#dy-panel details.dym-type>summary{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;padding:4px 8px;cursor:pointer;list-style:none;background:#211d17}
+#dy-panel details.dym-type>summary::-webkit-details-marker{display:none}
+#dy-panel details.dym-type>summary:before{content:"▸";color:#8f8578;font-size:10px}
+#dy-panel details.dym-type[open]>summary:before{content:"▾"}
+#dy-panel details.dym-type.on{border-color:#6b5b45}
+#dy-panel .dym-type-controls{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:5px;width:100%;min-width:0}
+#dy-panel .dy-type-rankcount{margin-left:auto}
+#dy-panel .dym-price{color:#8f8578;font-size:11px;display:inline-flex;align-items:center;gap:3px;white-space:nowrap}
+#dy-panel .dym-price input{width:64px}
+#dy-panel .dym-ranks{padding:4px 8px 7px}
+#dy-panel .dy-rank-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:1px 0}
+#dy-panel .dy-rank-toggle{background:none;border:none;color:#8f8578;cursor:pointer;padding:0;width:12px;font-size:10px;line-height:1}
+#dy-panel .dy-rank-elements{display:none;flex-wrap:wrap;gap:3px;width:calc(100% - 16px);margin:2px 0 3px 16px;color:#b0a48f}
+#dy-panel .dy-rank-elements.open{display:flex}
+#dy-panel .dym-actions{display:flex;gap:6px;margin-top:10px}
+#dy-panel .dym-btn{background:color-mix(in srgb,var(--color-paper) 88%,#ad8548 12%);color:var(--color-ink);border:1px solid #97805e66;border-radius:3px;padding:6px 10px;cursor:pointer;transition:.12s}
+#dy-panel .dym-btn:hover{border-color:var(--color-crimson);color:var(--color-crimson)}
+#dy-panel .dym-sec-title{color:#8f8578;font-size:11px;margin:10px 0 3px}
+#dy-panel .dym-box{white-space:pre-wrap;overflow-wrap:anywhere;background:#141210;border:1px solid #352e25;border-radius:8px;padding:6px 8px;color:#c8bfae;min-height:20px}
+#dy-panel .dym-log{max-height:180px;overflow:auto;font-size:11px;line-height:1.5;min-height:42px}
+#dy-panel .dym-hint{color:#8f8578;font-size:10px;line-height:1.5;font-weight:400}
+@media (max-width:480px){
+  #dy-panel{top:8px;right:8px;max-height:calc(100vh - 16px);max-height:calc(100dvh - 16px)}
+  #dy-panel .dym-head{min-height:44px;padding:8px 10px}
+  #dy-panel .dym-min{min-width:32px;min-height:28px}
+  #dy-panel .dym-body{padding:8px 10px 10px}
+}
+`;
+    (document.head || document.documentElement).appendChild(style);
+  }
+
+  // ───────────────────────── 面板 ─────────────────────────
+  function buildPanel() {
+    injectStyle();
+    const panel = document.createElement('div');
+    panel.id = 'dy-panel';
+    panel.className = 'dym-panel';
+    const stockCapHTML = (id, scope, className = '') => `
+      <label class="dym-cap" for="${id}" title="${scope}库存上限：袋+库同名同品阶合计件数；不限为不设上限">
+        库存<select id="${id}" class="${className}" aria-label="${scope}库存上限" title="袋+库库存上限（件）；整叠超出剩余缺口就跳过">
+          ${STOCK_CAP_OPTIONS.map((cap) => `<option value="${cap}">${cap ? cap : '不限'}</option>`).join('')}
+        </select>
+      </label>`;
+    panel.innerHTML = `
+      <div class="dym-head" id="dy-head">
+        <span class="dym-title" id="dy-title">坊市自动购买</span>
+        <button class="dym-min" id="dy-min" title="关闭面板" aria-label="关闭面板">×</button>
+      </div>
+      <div class="dym-body" id="dy-body">
+        <div class="dym-grid2">
+          <label>保底<input id="dy-floor" type="number" min="0" placeholder="0"><span class="dym-hint">灵石</span></label>
+          <label>API<input id="dy-api" type="text" placeholder="自动探测"></label>
+        </div>
+        <details class="dym-sec" open>
+          <summary>巡航坊市<span class="dym-side"><span class="dym-count" id="dy-nodecount"></span><span class="dym-links"><a id="dy-all">全选</a><a id="dy-none">全不选</a></span></span></summary>
+          <div class="dym-pad"><div class="dym-nodes" id="dy-nodes"></div></div>
+        </details>
+        <div class="dym-hint dym-stock-hint">库存合计储物袋+储藏室，同名同品阶单独计算；整叠不可拆，超过上限剩余缺口就跳过；重叠规则取最小已设上限，不限不能绕过已设上限。价格均为每件单价，严格低于才买。同一账号只开一个采购页面（client / play 两站锁不共享）。</div>
+        <details class="dym-sec">
+          <summary>指定物品名<span class="dym-side">${stockCapHTML('dy-namecap', '指定物品名')}</span></summary>
+          <div class="dym-pad">
+            <div class="dym-hint">名字完全一致 · 不选品阶 = 不购买</div>
+            <textarea id="dy-names" rows="2" style="width:100%" placeholder="千年黄精，紫芝，聚气丹"></textarea>
+            <div class="dym-sub">品阶 <span class="dym-hint">不选 = 不购买；名字必须一字不差（「紫云芝」不会买「紫云芝孢」）</span><a id="dy-namerankall" style="margin-left:auto" title="8 个品阶全部勾上">全选</a><a id="dy-nameranknone" title="清空品阶，名字规则不再购买任何材料">全部不购买</a></div>
+            <div class="dym-chips" id="dy-nameranks"></div>
+          </div>
+        </details>
+        <details class="dym-sec">
+          <summary>分类 × 品阶</summary>
+          <div class="dym-pad"><div class="dym-hint">每类独立 · 不选品阶 = 不购买 · 品阶下不选五行 = 不购买（勾开关或品阶会自动全选，再自行收窄）</div><div id="dy-types"></div></div>
+        </details>
+        <details class="dym-sec" open>
+          <summary>描述字词 × 品阶<span class="dym-side">${stockCapHTML('dy-desccap', '描述字词 × 品阶')}</span></summary>
+          <div class="dym-pad">
+            <div class="dym-count" id="dy-desccount"></div>
+            <label class="dym-check"><input type="checkbox" id="dy-descon"> 启用描述筛选</label>
+            <div class="dym-hint">命中任一字词才参与筛选，仍须满足单价和库存上限；类型 / 品阶 / 字词任一未选 = 不购买。</div>
+            <div class="dym-sub">类型 × 品阶 <span class="dym-hint">不选 = 不购买</span><a id="dy-desctypeall" style="margin-left:auto" title="五类各 8 品阶全部勾上">全选</a><a id="dy-desctypenone" title="五类全部取消勾选，描述规则不再购买任何材料">全部不购买</a></div>
+            <div id="dy-desctypes"></div>
+            <div class="dym-sub">字词 <span class="dym-hint">描述包含任一个即可；不选 = 不购买</span><a id="dy-descwordall" style="margin-left:auto" title="35 个字词全部勾上">全选</a><a id="dy-descnone" title="清空字词，描述规则不再购买任何材料">全部不购买</a></div>
+            <div class="dym-chips" id="dy-descwords"></div>
+            <div class="dym-row" style="margin-top:7px">
+              <label class="dym-price" title="每件单价严格低于此值才买；留空或 0 = 不限价">单价&lt;<input id="dy-descmax" type="number" min="0" step="1000" placeholder="不限" aria-label="描述规则单价上限"></label>
+              <span class="dym-hint">低于才买，0 = 不限</span>
+            </div>
+            <div class="dym-hint">草药 / 天材地宝 / 辅助材料 / 妖兽材料 / 矿石 五类各自勾选 8 品阶；勾类型开关 = 该类 8 档全选。灵种、功法典籍、神通秘术不参与，需在「分类 × 品阶」里单独勾选。</div>
+          </div>
+        </details>
+        <div class="dym-actions">
+          <button id="dy-save" class="dym-btn" style="flex:1" title="改动会自动保存；这里可手动立即保存">保存规则</button>
+        </div>
+        <div class="dym-sec-title">近期行动</div>
+        <div class="dym-box" id="dy-next"></div>
+      </div>
+    `;
+    document.body.appendChild(panel);
+    panel.hidden = true;
+
+    // 面板内的键盘/点击事件不冒泡给游戏页面，避免回车被页面全局快捷键吞掉
+    for (const type of ['keydown', 'keyup', 'keypress']) {
+      panel.addEventListener(type, (e) => e.stopPropagation());
+    }
+    panel.addEventListener('click', (e) => e.stopPropagation());
+
+    for (const key of 'head body title ver min dry visible mystery floor api nodes all none types names nameranks namerankall nameranknone namecap start save clear next log descon desctypes desctypeall desctypenone descwords descwordall descnone descmax desccap desccount nodecount'.split(' ')) {
+      els[key] = panel.querySelector(`#dy-${key}`);
+    }
+
+    // 文本输入先使旧任务失效；落盘时只在配置实际变化后重排。
+    let formPersistTimer = null;
+    let formInvalidated = false;
+    function persistForm(reschedule = true) {
+      clearTimeout(formPersistTimer);
+      formPersistTimer = null;
+      try {
+        const before = JSON.stringify(cfg);
+        readFormIntoConfig();
+        const changed = before !== JSON.stringify(cfg);
+        const needsSchedule = changed || formInvalidated;
+        if (changed) invalidateWork();
+        formInvalidated = false;
+        saveCfg();
+        if (needsSchedule && reschedule && (document.visibilityState === 'visible' || !cfg.onlyVisible)) scheduleAllLayers();
+        refreshPreview();
+        return true;
+      } catch (err) {
+        log(`⚠️ 自动保存失败：${err.message}`);
+        return false;
+      }
+    }
+    function persistFormSoon() {
+      invalidateWork(); // 不让 250ms 防抖窗口内的旧规则继续下单
+      formInvalidated = true; // 输入后又撤回原值，也必须恢复被作废的调度
+      clearTimeout(formPersistTimer);
+      formPersistTimer = setTimeout(persistForm, 250);
+    }
+    window.addEventListener('beforeunload', () => persistForm(false));
+    window.addEventListener('pagehide', () => persistForm(false));
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') persistForm(false);
+    });
+
+    // 关闭按钮直接关闭弹出清单，不再缩小为标题条。
+    els.min.onclick = () => {
+      panel.hidden = true;
+      window.dispatchEvent(new Event('dy:market-status'));
+    };
+
+    // 拖动/恢复位置/屏幕缩放时均保留完整面板，避免手机横向溢出或标题栏被拖出屏幕。
+    function panelViewport() {
+      const vv = window.visualViewport;
+      return { width: vv && vv.width ? vv.width : window.innerWidth, height: vv && vv.height ? vv.height : window.innerHeight };
+    }
+    function clampPanelPosition() {
+      if (!panel.style.left) return;
+      const viewport = panelViewport();
+      const pos = clampPanelCoordinates(parseFloat(panel.style.left) || 0, parseFloat(panel.style.top) || 0,
+        panel.offsetWidth || 320, viewport.width, viewport.height, els.head.offsetHeight || 44);
+      panel.style.left = pos.left + 'px';
+      panel.style.top = pos.top + 'px';
+    }
+    window.addEventListener('resize', clampPanelPosition);
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', clampPanelPosition);
+      window.visualViewport.addEventListener('scroll', clampPanelPosition);
+    }
+    try {
+      const pos = JSON.parse(store.get('panelPos', 'null'));
+      if (pos && Number.isFinite(pos.left) && Number.isFinite(pos.top)) {
+        const viewport = panelViewport();
+        const clamped = clampPanelCoordinates(pos.left, pos.top, panel.offsetWidth || 320,
+          viewport.width, viewport.height, els.head.offsetHeight || 44);
+        panel.style.right = 'auto';
+        panel.style.left = clamped.left + 'px';
+        panel.style.top = clamped.top + 'px';
+      }
+    } catch { /* 无历史位置 */ }
+    let drag = null;
+    els.head.addEventListener('pointerdown', (e) => {
+      if ((e.button != null && e.button !== 0) || e.isPrimary === false || e.target.closest('button,a,input,select,textarea')) return;
+      const rect = panel.getBoundingClientRect();
+      drag = { pointerId: e.pointerId, dx: e.clientX - rect.left, dy: e.clientY - rect.top };
+      panel.style.right = 'auto';
+      panel.style.left = rect.left + 'px';
+      panel.style.top = rect.top + 'px';
+      els.head.classList.add('dym-dragging');
+      try { els.head.setPointerCapture(e.pointerId); } catch { /* 旧浏览器没有指针捕获也能继续移动 */ }
+      e.preventDefault();
+    });
+    els.head.addEventListener('pointermove', (e) => {
+      if (!drag || e.pointerId !== drag.pointerId) return;
+      const viewport = panelViewport();
+      const pos = clampPanelCoordinates(e.clientX - drag.dx, e.clientY - drag.dy,
+        panel.offsetWidth || 320, viewport.width, viewport.height, els.head.offsetHeight || 44);
+      panel.style.left = pos.left + 'px';
+      panel.style.top = pos.top + 'px';
+      e.preventDefault();
+    });
+    const endDrag = (e) => {
+      if (!drag || e.pointerId !== drag.pointerId) return;
+      drag = null;
+      els.head.classList.remove('dym-dragging');
+      try { els.head.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+      if (panel.style.left) {
+        store.set('panelPos', JSON.stringify({
+          left: Math.round(parseFloat(panel.style.left) || 0),
+          top: Math.round(parseFloat(panel.style.top) || 0),
+        }));
+      }
+    };
+    els.head.addEventListener('pointerup', endDrag);
+    els.head.addEventListener('pointercancel', endDrag);
+    els.head.addEventListener('lostpointercapture', endDrag);
+
+    // 描述字词：品阶与字词都做成可多选的小胶囊
+    const chipHTML = (value, label, on) =>
+      `<label class="dym-chip${on ? ' on' : ''}"><input type="checkbox" value="${value}"${on ? ' checked' : ''}>${label}</label>`;
+    const descTypeLabel = (v) => (MATERIAL_TYPES.find((t) => t.value === v) || {}).label || v;
+    els.desctypes.innerHTML = DESC_TYPES.map((tv) => {
+      const sel = (cfg.descRule.types || {})[tv] || [];
+      return `
+      <div class="dym-desctype${sel.length ? '' : ' off'}" data-type="${tv}">
+        <label class="dym-check"><input type="checkbox" class="dy-desctype-on" value="${tv}"${sel.length ? ' checked' : ''}> ${descTypeLabel(tv)}</label>
+        <div class="dym-chips dy-desctype-ranks">${RANKS_DESC.map((r) => chipHTML(r, r, sel.includes(r))).join('')}</div>
+      </div>`;
+    }).join('');
+    els.descwords.innerHTML = DESC_WORDS.map((w) => chipHTML(w, w, cfg.descRule.words.includes(w))).join('');
+    els.nameranks.innerHTML = RANKS_DESC.map((r) => chipHTML(r, r, (cfg.nameRanks || []).includes(r))).join('');
+
+    // 分类 × 品阶：每类折叠，展开后是 8 个品阶，品阶再展开五行
+    els.types.innerHTML = MATERIAL_TYPES.map((t) => `
+      <details class="dym-type" data-type="${t.value}">
+        <summary class="dym-type-head">
+          <label class="dym-check"><input type="checkbox" class="dy-type-on"> ${t.label}</label>
+          <span class="dym-count dy-type-rankcount"></span>
+          <span class="dym-type-controls">
+            <label class="dym-price" title="每件单价严格低于此值（灵石）才买；留空或 0 = 不限价">单价&lt;<input type="number" class="dy-type-max" min="0" step="1000" placeholder="不限" aria-label="${t.label}单价上限"></label>
+            ${STOCK_TYPES.includes(t.value) ? stockCapHTML(`dy-typecap-${t.value}`, t.label, 'dy-type-cap') : ''}
+          </span>
+        </summary>
+        <div class="dym-ranks">
+          ${RANKS_DESC.map((r) => `
+            <div class="dy-rank-row" data-rank="${r}">
+              <button type="button" class="dy-rank-toggle" title="展开/收起五行（金木水火土风雷冰）；不选五行 = 该品阶不购买">▸</button>
+              <label class="dym-chip dym-chip-xs"><input type="checkbox" class="dy-rank-on" value="${r}"> ${r}</label>
+              <div class="dy-rank-elements">${ELEMENTS.map((el) => `<label class="dym-chip dym-chip-xs"><input type="checkbox" value="${el}"> ${el}</label>`).join('')}</div>
+            </div>`).join('')}
+        </div>
+      </details>`).join('');
+    // 原生表单控件保留键盘/点击默认行为，不把操作冒泡给折叠标题。
+    panel.querySelectorAll('.dym-type-head .dym-check, .dym-type-head .dym-price, .dym-cap').forEach((n) => {
+      n.addEventListener('click', (e) => e.stopPropagation());
+    });
+    els.types.querySelectorAll('.dy-rank-toggle').forEach((btn) => {
+      btn.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const list = btn.closest('.dy-rank-row').querySelector('.dy-rank-elements');
+        const open = list.classList.toggle('open');
+        btn.textContent = open ? '▾' : '▸';
+      };
+    });
+
+    els.nodes.innerHTML = [...new Set(NODES.map((n) => n.region))].map((region) => `
+      <div class="dym-region">${region}</div>
+      ${NODES.filter((n) => n.region === region).map((n) =>
+        `<label title="${n.name}"><input type="checkbox" value="${n.id}">${n.name}</label>`).join('')}
+    `).join('');
+    els.all.onclick = (e) => {
+      e.preventDefault();
+      els.nodes.querySelectorAll('input').forEach((b) => { b.checked = true; });
+      updateNodeCount();
+      persistForm();
+    };
+    els.none.onclick = (e) => {
+      e.preventDefault();
+      els.nodes.querySelectorAll('input').forEach((b) => { b.checked = false; });
+      updateNodeCount();
+      persistForm();
+    };
+
+    function updateNodeCount() {
+      const boxes = els.nodes ? [...els.nodes.querySelectorAll('input')] : [];
+      if (els.nodecount) els.nodecount.textContent = `${boxes.filter((b) => b.checked).length}/${NODES.length}`;
+    }
+    function updateTypeRankCounts() {
+      els.types.querySelectorAll('.dym-type').forEach((block) => {
+        const rows = [...block.querySelectorAll('.dy-rank-row')];
+        const onRows = rows.filter((r) => r.querySelector('.dy-rank-on').checked);
+        // 品阶勾了但五行全空 = 不买，计数不能把它算成有效选择
+        const live = onRows.filter((r) => r.querySelectorAll('.dy-rank-elements input:checked').length).length;
+        const el = block.querySelector('.dy-type-rankcount');
+        const enabled = block.querySelector('.dy-type-on').checked;
+        if (!enabled) el.textContent = onRows.length ? `未启用 · 草稿保留 ${onRows.length} 品阶` : '未启用';
+        else if (!onRows.length) el.textContent = '未选品阶（不购买）';
+        else if (live !== onRows.length) el.textContent = `已选 ${onRows.length} 品阶 · ${onRows.length - live} 档缺五行（不购买）`;
+        else el.textContent = `已选 ${live} 品阶`;
+      });
+    }
+    function descSelection() {
+      const types = {};
+      if (els.desctypes) {
+        els.desctypes.querySelectorAll('.dym-desctype').forEach((block) => {
+          const ranks = [...block.querySelectorAll('.dy-desctype-ranks input')].filter((b) => b.checked).map((b) => b.value);
+          if (block.querySelector('.dy-desctype-on').checked && ranks.length) types[block.dataset.type] = ranks;
+        });
+      }
+      const words = els.descwords ? [...els.descwords.querySelectorAll('input')].filter((b) => b.checked).map((b) => b.value) : [];
+      return { types, words };
+    }
+    function updateDescCount() {
+      if (!els.desccount) return;
+      if (!els.descon.checked) { els.desccount.textContent = '未启用'; return; }
+      const sel = descSelection();
+      const tc = Object.keys(sel.types).length;
+      const rc = Object.values(sel.types).reduce((n, r) => n + r.length, 0);
+      els.desccount.textContent = (tc && rc && sel.words.length)
+        ? `已选 ${tc} 类 · ${rc} 档 · ${sel.words.length} 词`
+        : '未选全（不购买）';
+    }
+    function syncDescEnabled() {
+      const on = !!els.descon.checked;
+      for (const n of [els.desctypes, els.descwords, els.descmax, els.desccap]) {
+        if (n && n.style) n.style.opacity = on ? '1' : '.55';
+      }
+      updateDescCount();
+    }
+
+    // 胶囊勾选状态、计数、分类块高亮都走同一处，避免各处各写一遍
+    panel.addEventListener('change', (e) => {
+      const t = e.target;
+      if (!t) return;
+      const chip = t.closest ? t.closest('.dym-chip') : null;
+      if (chip) chip.classList.toggle('on', !!t.checked);
+      const setBox = (b, on) => {
+        if (!b) return;
+        b.checked = on;
+        const c = b.closest ? b.closest('.dym-chip') : null;
+        if (c) c.classList.toggle('on', on);
+      };
+      const dropAutoOn = (block) => {
+        const on = block ? block.querySelector('.dy-type-on') : null;
+        if (block && on && block.dataset.autoOn === '1' && !block.querySelectorAll('.dy-rank-on:checked').length) {
+          on.checked = false;
+          block.classList.remove('on');
+          delete block.dataset.autoOn;
+        }
+      };
+      if (t.classList && t.classList.contains('dy-type-on')) {
+        const block = t.closest ? t.closest('.dym-type') : null;
+        if (block) {
+          block.classList.toggle('on', !!t.checked);
+          delete block.dataset.autoOn; // 手动开关后不再自动回关
+          // 勾开关却一个品阶都没选 = 不购买，所以显式全选 8 品阶 + 每档 8 行（等于旧版「不限」，但看得见）。
+          // 已有品阶（含关闭分类时保留的草稿）则尊重现状，不覆盖用户收窄过的范围。
+          if (t.checked && !block.querySelectorAll('.dy-rank-on:checked').length) {
+            block.querySelectorAll('.dy-rank-row').forEach((row) => {
+              setBox(row.querySelector('.dy-rank-on'), true);
+              row.querySelectorAll('.dy-rank-elements input').forEach((b) => setBox(b, true));
+            });
+          }
+        }
+      }
+      // 勾了具体品阶就顺手点亮所属分类，避免“只勾品阶、分类没开”导致保存不上
+      if (t.classList && t.classList.contains('dy-rank-on')) {
+        const row = t.closest ? t.closest('.dy-rank-row') : null;
+        // 品阶勾了但五行全空 = 不购买，顺手全选 8 行，再让用户自行收窄
+        if (t.checked && row && !row.querySelectorAll('.dy-rank-elements input:checked').length) {
+          row.querySelectorAll('.dy-rank-elements input').forEach((b) => setBox(b, true));
+        }
+        const block = t.closest ? t.closest('.dym-type') : null;
+        const on = block ? block.querySelector('.dy-type-on') : null;
+        if (block && on) {
+          if (t.checked && !on.checked) {
+            on.checked = true;
+            block.classList.add('on');
+            block.dataset.autoOn = '1'; // 记住是勾品阶顺手开的
+          } else if (!t.checked) {
+            dropAutoOn(block);
+          }
+        }
+      }
+      // 某档五行全取消 = 该档不买，顺手取消品阶，避免面板写着“已选”却静默不买
+      if (t.closest && t.closest('.dy-rank-elements')) {
+        const row = t.closest('.dy-rank-row');
+        const rankBox = row ? row.querySelector('.dy-rank-on') : null;
+        if (rankBox && rankBox.checked && !row.querySelectorAll('.dy-rank-elements input:checked').length) {
+          setBox(rankBox, false);
+          dropAutoOn(row.closest('.dym-type'));
+        }
+      }
+      // 描述规则：类型开关 = 该类 8 档全选/全清；勾品阶顺手点亮类型，品阶全清时回关
+      if (t.classList && t.classList.contains('dy-desctype-on')) {
+        const block = t.closest ? t.closest('.dym-desctype') : null;
+        if (block) {
+          block.querySelectorAll('.dy-desctype-ranks input').forEach((b) => {
+            b.checked = !!t.checked;
+            const c = b.closest ? b.closest('.dym-chip') : null;
+            if (c) c.classList.toggle('on', b.checked);
+          });
+          block.classList.toggle('off', !t.checked);
+        }
+      }
+      if (t.closest && t.closest('.dy-desctype-ranks')) {
+        const block = t.closest('.dym-desctype');
+        const on = block ? block.querySelector('.dy-desctype-on') : null;
+        if (block && on) {
+          const any = !!block.querySelectorAll('.dy-desctype-ranks input:checked').length;
+          on.checked = any;
+          block.classList.toggle('off', !any);
+        }
+      }
+      updateNodeCount();
+      updateDescCount();
+      updateTypeRankCounts();
+      persistForm(); // 包括所有库存 select，改动即落盘
+    });
+    panel.addEventListener('input', (e) => {
+      const t = e.target;
+      if (!t || !t.matches) return;
+      if (t.matches('input[type=number], input[type=text], textarea')) persistFormSoon();
+    });
+    els.descon.addEventListener('change', syncDescEnabled);
+    els.descnone.onclick = (e) => {
+      e.preventDefault();
+      els.descwords.querySelectorAll('input').forEach((b) => {
+        b.checked = false;
+        const chip = b.closest ? b.closest('.dym-chip') : null;
+        if (chip) chip.classList.remove('on');
+      });
+      updateDescCount();
+      persistForm();
+    };
+    const setChips = (root, on) => {
+      if (!root) return;
+      root.querySelectorAll('input').forEach((b) => {
+        b.checked = on;
+        const chip = b.closest ? b.closest('.dym-chip') : null;
+        if (chip) chip.classList.toggle('on', on);
+      });
+    };
+    els.descwordall.onclick = (e) => {
+      e.preventDefault();
+      setChips(els.descwords, true);
+      updateDescCount();
+      persistForm();
+    };
+    const setAllDescTypes = (on) => {
+      els.desctypes.querySelectorAll('.dym-desctype').forEach((block) => {
+        block.querySelector('.dy-desctype-on').checked = on;
+        block.classList.toggle('off', !on);
+        setChips(block.querySelector('.dy-desctype-ranks'), on);
+      });
+      updateDescCount();
+      persistForm();
+    };
+    els.desctypeall.onclick = (e) => { e.preventDefault(); setAllDescTypes(true); };
+    els.desctypenone.onclick = (e) => { e.preventDefault(); setAllDescTypes(false); };
+    els.namerankall.onclick = (e) => { e.preventDefault(); setChips(els.nameranks, true); persistForm(); };
+    els.nameranknone.onclick = (e) => { e.preventDefault(); setChips(els.nameranks, false); persistForm(); };
+
+    // 双保险：即使页面在捕获阶段就把回车拦掉，也手动插入换行
+    els.names.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.isComposing) return;
+      e.stopPropagation();
+      const ta = els.names;
+      const insert = () => {
+        const start = ta.selectionStart ?? ta.value.length;
+        const end = ta.selectionEnd ?? start;
+        ta.value = ta.value.slice(0, start) + '\n' + ta.value.slice(end);
+        ta.selectionStart = ta.selectionEnd = start + 1;
+        persistFormSoon(); // 手动补的换行不会自动派发 input
+      };
+      if (e.defaultPrevented) {
+        e.preventDefault();
+        insert();
+      } else {
+        // 默认换行之后如果页面又拦截了，用 microtask 兜底检查
+        queueMicrotask(() => {
+          if (e.defaultPrevented) insert();
+        });
+      }
+    });
+
+    // 回填配置
+    els.floor.value = cfg.minSpiritStones;
+    els.api.value = cfg.apiBase;
+    els.names.value = cfg.nameRules.join('，');
+    els.namecap.value = String(normalizeStockCap(cfg.nameStockCap));
+    els.descon.checked = cfg.descRule.enabled;
+    els.descmax.value = cfg.descRule.maxPrice || '';
+    els.desccap.value = String(normalizeStockCap(cfg.descRule.stockCap));
+    els.nodes.querySelectorAll('input').forEach((b) => { b.checked = !!cfg.nodeToggles[b.value]; });
+    els.types.querySelectorAll('.dym-type').forEach((block) => {
+      const activeRule = cfg.typeRules.find((r) => r.type === block.dataset.type);
+      const rule = activeRule || (cfg.typeDrafts || {})[block.dataset.type];
+      block.classList.toggle('on', !!activeRule);
+      block.querySelector('.dy-type-on').checked = !!activeRule;
+      block.querySelector('.dy-type-max').value = (rule && rule.maxPrice) || '';
+      const cap = block.querySelector('.dy-type-cap');
+      if (cap) cap.value = String(normalizeStockCap(rule && rule.stockCap));
+      block.querySelectorAll('.dy-rank-row').forEach((row) => {
+        const rank = row.dataset.rank;
+        const selected = !!rule && Array.isArray(rule.ranks) && rule.ranks.includes(rank);
+        row.querySelector('.dy-rank-on').checked = selected;
+        const chip = row.querySelector('.dym-chip');
+        if (chip) chip.classList.toggle('on', selected);
+        const elements = (rule && rule.elementsByRank && rule.elementsByRank[rank]) || [];
+        row.querySelectorAll('.dy-rank-elements input').forEach((box) => {
+          box.checked = selected && elements.includes(box.value);
+          const c = box.closest ? box.closest('.dym-chip') : null;
+          if (c) c.classList.toggle('on', box.checked);
+        });
+      });
+    });
+    updateNodeCount();
+    updateTypeRankCounts();
+    syncDescEnabled();
+
+    // 读取表单到配置（保存和启动共用，避免"改了没保存就启动"）
+    function readFormIntoConfig() {
+      cfg.dryRun = false;
+      cfg.onlyVisible = false;
+      cfg.buyMystery = false;
+      cfg.minSpiritStones = Math.max(0, Number(els.floor.value) || 0);
+      cfg.apiBase = String(els.api.value || '').trim();
+      cfg.nodeToggles = Object.fromEntries([...els.nodes.querySelectorAll('input')].map((b) => [b.value, b.checked]));
+      cfg.nameRules = String(els.names.value || '')
+        .split(/[,，\n\r]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      cfg.nameRanks = [...els.nameranks.querySelectorAll('input')].filter((b) => b.checked).map((b) => b.value);
+      cfg.nameStockCap = normalizeStockCap(els.namecap.value);
+      cfg.typeRules = [];
+      cfg.typeDrafts = {};
+      els.types.querySelectorAll('.dym-type').forEach((block) => {
+        const ranks = [];
+        const elementsByRank = {};
+        block.querySelectorAll('.dy-rank-row').forEach((row) => {
+          if (!row.querySelector('.dy-rank-on').checked) return;
+          const rank = row.dataset.rank;
+          ranks.push(rank);
+          elementsByRank[rank] = [...row.querySelectorAll('.dy-rank-elements input')]
+            .filter((b) => b.checked).map((b) => b.value);
+        });
+        const cap = block.querySelector('.dy-type-cap');
+        const rule = {
+          type: block.dataset.type,
+          ranks,
+          elementsByRank,
+          maxPrice: Math.max(0, Number(block.querySelector('.dy-type-max').value) || 0),
+          stockCap: cap ? normalizeStockCap(cap.value) : 0,
+        };
+        cfg.typeDrafts[rule.type] = rule; // 所有分类均留草稿，禁用不清空设置
+        if (block.querySelector('.dy-type-on').checked) cfg.typeRules.push(rule);
+      });
+      const descSel = descSelection();
+      cfg.descRule = {
+        enabled: !!els.descon.checked,
+        types: descSel.types,
+        words: descSel.words,
+        maxPrice: Math.max(0, Number(els.descmax.value) || 0),
+        stockCap: normalizeStockCap(els.desccap.value),
+      };
+    }
+
+    els.save.onclick = () => {
+      if (!persistForm()) return;
+      updateNodeCount();
+      updateDescCount();
+      const dr = cfg.descRule;
+      log(`💾 规则已保存（坊市 ${Object.values(cfg.nodeToggles).filter(Boolean).length}/${NODES.length}，`
+        + `描述筛选=${dr.enabled ? Object.keys(dr.types || {}).length + ' 类/' + dr.words.length + ' 词' : '关'}）`);
+      refreshPreview();
+    };
+
+
+    // 每 30 秒刷新"近期行动"预览
+    setInterval(refreshPreview, 30000);
+    refreshPreview();
+
+    log('📖 巡游模型：凡市每1小时、珍宝阁每2小时、天宝殿每6小时各自刷新，一刷新就买；每层按区域顺序逛完全部勾选坊市，刷新或重启后未逛完的会自动补上。');
+    log('📖 采购规则：指定物品名（一字不差）、分类×品阶、描述字词×品阶任一命中参与筛选；重叠取最小已设库存上限，按袋+库同名同品阶计数，整叠超缺口跳过；单价严格低于限价才买。');
+    log(`📖 规则改动会自动保存（刷新不丢，运行中即时生效）；已载入 分类 ${cfg.typeRules.length} 类 · 名字 ${cfg.nameRules.length} 个${cfg.nameRanks.length ? '（只收' + cfg.nameRanks.join('/') + '）' : ''} · 描述 ${cfg.descRule.enabled ? Object.keys(cfg.descRule.types || {}).length + ' 类/' + cfg.descRule.words.length + ' 词' : '关'}。`);
+    if (cfg.enabled) scheduleAllLayers();
+  }
+
+  function refreshPreview() {
+    if (!els.next) return;
+    if (!cfg.enabled) {return;}
+    if (cfg.onlyVisible && document.visibilityState !== 'visible') {
+      els.next.textContent = '后台暂停中，切回前台后补查当前货架'; return;
+    }
+    const lines = [];
+    const accountCooldown = activeAccountCooldown();
+    if (accountCooldown) lines.push(cooldownSummary(accountCooldown) + '，期间不下单');
+    for (const L of LAYER_VALUES) {
+      if (!nodesWithLayer(L).length) continue;
+      const S = layerSched[L];
+      if (S.running) { lines.push(`${layerLabel(L)}：本轮巡游进行中…`); continue; }
+      const R = S.nextRefresh;
+      if (R > 0) {
+        const secs = Math.max(0, Math.ceil((S.target - Date.now()) / 1000));
+        const partial = S.pendingCycle === R && S.retryAt > 0;
+        lines.push(partial
+          ? `${layerLabel(L)}：还有未完成坊市，${secs} 秒后补查`
+          : (S.immediate
+            ? `${layerLabel(L)}：${secs} 秒后补查当前货架`
+            : `${layerLabel(L)}：${fmtClock(R)} 刷新，随后核对购买`));
+      } else {
+        lines.push(`${layerLabel(L)}：待探测刷新时刻…`);
+      }
+    }
+    const rules = [];
+    if (cfg.nameRules.length) rules.push(`物品名 ${cfg.nameRules.length} 个${cfg.nameRanks.length ? '·' + cfg.nameRanks.join('/') : ''}`);
+    if (cfg.typeRules.length) rules.push(`分类 ${cfg.typeRules.length} 类`);
+    const dr = cfg.descRule;
+    const drTypeCount = Object.keys(dr.types || {}).length;
+    const drRankCount = Object.values(dr.types || {}).reduce((n, r) => n + r.length, 0);
+    if (dr.enabled && drTypeCount && drRankCount && dr.words.length) {
+      rules.push(`描述 ${drTypeCount} 类·${drRankCount} 档·${dr.words.length} 词`);
+    }
+    els.next.textContent = (lines.length ? lines.join('\n') : '（未勾选坊市）')
+      + `\n采购：${rules.join(' · ') || '未设规则（只巡游）'}`;
+  }
+
+  // 控制台取证口：不改游戏状态，只暴露纯函数与调度状态
+  window.__dyMarket = {
+    version: VERSION, cfg, matchListings, descOf, descWordsOf, saveCfg,
+    STOCK_CAP_OPTIONS, STOCK_TYPES, stockKey, stockCapOf, planPurchases, itemUnitPrice,
+    DESC_WORDS, RANKS, RANKS_DESC, NODES, DEFAULT_CFG, MATERIAL_TYPES, DESC_TYPES,
+    MARKET_REFRESH_MS, computeNextRefresh, planLayerTiming, layerSched,
+    diagnoseNamedListings, readRetryAfter, clampPanelCoordinates,
+    currentCooldown, activeAccountCooldown, activeShelfCooldown, cooldownSummary, coolAfterError,
+    getAccountCooling: () => accountCoolingUntil,
+    toggleEnabled: () => {
+      if (cfg.enabled) {
+        cfg.enabled = false;
+        invalidateWork();
+        saveCfg();
+        stopTour();
+        log('⏹ 已停止');
+      } else {
+        cfg.dryRun = false;
+        cfg.onlyVisible = false;
+        cfg.buyMystery = false;
+        cfg.enabled = true;
+        saveCfg();
+        log('▶ 已启动');
+        scheduleAllLayers();
+      }
+      refreshPreview();
+      window.dispatchEvent(new Event('dy:market-status'));
+      return cfg.enabled;
+    },
+  };
+
+  if (document.body) buildPanel();
+  else window.addEventListener('DOMContentLoaded', buildPanel);
 })();
 
 }
+
