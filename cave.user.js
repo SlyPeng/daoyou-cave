@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         万界道友 · 洞府执事
 // @namespace    daoyou.cave
-// @version      2.1.4
+// @version      2.1.5
 // @description  洞府日课、周常、满炉推演、蜃楼幻境与九境云游、闭关冲关、抓宠与仓库快筛
 // @match        https://play.idaoyou.cn/*
 // @match        https://client.daoyou.org/*
@@ -22,7 +22,7 @@
     home = () => /^\/game\/?$/.test(location.pathname);
   if (window[id]) return;
   window[id] = true;
-  document.documentElement.dataset.dyCaveVersion = '2.1.4';
+  document.documentElement.dataset.dyCaveVersion = '2.1.5';
   const uid = () => crypto.randomUUID(),
     sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     sect = '/sects/current/';
@@ -6342,6 +6342,77 @@ article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew]),article[d
   function wireAssistant($) {
     const box = $('[data-actions]');
     let serial = 0;
+    let cachedHunt, pendingHunt;
+    function huntInfo() {
+      if (cachedHunt?.until > Date.now()) return cachedHunt;
+      if (!pendingHunt) pendingHunt = (async () => {
+        const p = await profile();
+        const rank = realmsList.indexOf(p.resources.profile.data.cultivator.realm);
+        if (!p.cultivatorId || rank < 0) fail('角色境界未知');
+        const price = (await req('/wanderer')).incensePrice;
+        if (!Number.isSafeInteger(price) || price < 0) fail('香价未确认');
+        return cachedHunt = {owner:p.cultivatorId, rank, price, until:Date.now()+60000};
+      })().finally(() => { pendingHunt = null; });
+      return pendingHunt;
+    }
+    async function openHunt(turn) {
+      box.innerHTML =
+        '<label>地点 <select></select></label><div data-species></div><label>灵气上限 <input type="number" min="2" step="2" value="50"></label><small></small><button disabled>核对中…</button>';
+      const select = box.querySelector('select'), list = box.querySelector('[data-species]'),
+        input = box.querySelector('input'), note = box.querySelector('small'),
+        button = box.querySelector('button');
+      let chosen = false, price;
+      for (const [node,title,realm] of habitats)
+        select.add(new Option(realm + ' · ' + title, node));
+      function showSpecies() {
+        list.replaceChildren();
+        for (const key of habitats[select.selectedIndex][3]) {
+          const [name,lv,rare,role] = speciesBook[key], el = document.createElement('span');
+          el.textContent = (rare ? '稀有 · ' : '') + name + ' ' + lv + '级 · ' + role;
+          if (rare) el.dataset.rare = '';
+          list.append(el);
+        }
+      }
+      select.onchange = () => { chosen = true; showSpecies(); };
+      input.oninput = () => {
+        note.textContent = '最多 ' + (Math.floor(input.valueAsNumber/2) || 0) +
+          ' 次 · 稀有及变异 · ' + (price == null ? '核对境界和香价…' :
+          '自动补香 ' + price + ' 灵石/支 · 满7只入库，保留出战与锁定灵兽');
+      };
+      showSpecies();
+      input.oninput();
+      try {
+        const data = await huntInfo();
+        if (turn !== serial || box.hidden || !box.isConnected) return;
+        price = data.price;
+        for (const o of select.options)
+          o.disabled = realmsList.indexOf(habitats[o.index][2]) > data.rank;
+        if (!chosen) select.value = [...select.options].filter(o=>!o.disabled).at(-1).value;
+        showSpecies();
+        input.oninput();
+        const update = () => {
+          button.disabled = select.options[select.selectedIndex].disabled;
+          button.textContent = button.disabled ? '地点未解锁' : '开始抓宠';
+        };
+        select.onchange = () => { showSpecies(); update(); };
+        update();
+        button.onclick = () => {
+          const node = select.value, limit = input.valueAsNumber;
+          if (button.disabled || !node || !input.checkValidity()) return input.reportValidity();
+          run(() => {
+            if (actor !== data.owner) { cachedHunt = null; fail('角色已切换，请重新打开'); }
+            return hunting(node, limit, price);
+          });
+        };
+      } catch (e) {
+        if (turn !== serial || box.hidden) return;
+        input.oninput = null;
+        note.textContent = e.message;
+        button.textContent = '重试';
+        button.disabled = false;
+        button.onclick = () => { stop = false; openHunt(++serial); };
+      }
+    }
     async function open(mode) {
       if (busy) return;
       const turn = ++serial,
@@ -6351,6 +6422,7 @@ article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew]),article[d
       stop = false;
       box.dataset.mode = mode;
       box.hidden = false;
+      if (mode === 'hunt') return openHunt(turn);
       box.textContent = '核对角色…';
       try {
         const p = await profile(),
@@ -6382,49 +6454,6 @@ article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew]),article[d
               once = box.querySelector('[data-once]').checked,
               allowQi = box.querySelector('[data-auto-qi]').checked;
             start(() => cultivate(cap, trip, once, allowQi));
-          };
-        } else {
-          const price = (await req('/wanderer')).incensePrice;
-          if (turn !== serial || box.hidden) return;
-          box.innerHTML =
-            '<label>地点 <select></select></label><div data-species></div><label>灵气上限 <input type="number" min="2" step="2" value="50"></label><small></small><button>开始抓宠</button>';
-          const select = box.querySelector('select'),
-            list = box.querySelector('[data-species]'),
-            input = box.querySelector('input');
-          for (const [node, title, realm] of habitats) {
-            const opt = new Option(realm + ' · ' + title, node);
-            opt.disabled = realmsList.indexOf(realm) > s.rank;
-            select.add(opt);
-          }
-          select.value =
-            [...select.options].filter((o) => !o.disabled).at(-1)?.value || '';
-          select.onchange = () => {
-            list.replaceChildren();
-            for (const key of habitats.find(
-              (row) => row[0] === select.value,
-            )[3]) {
-              const [name, lv, rare, role] = speciesBook[key],
-                el = document.createElement('span');
-              el.textContent =
-                (rare ? '稀有 · ' : '') + name + ' ' + lv + '级 · ' + role;
-              if (rare) el.dataset.rare = '';
-              list.append(el);
-            }
-          };
-          select.onchange();
-          input.oninput = () =>
-            (box.querySelector('small').textContent =
-              '最多 ' +
-              (Math.floor(input.valueAsNumber / 2) || 0) +
-              ' 次 · 稀有及变异 · 自动补香 ' +
-              price +
-              ' 灵石/支 · 满7只入库，保留出战与锁定灵兽');
-          input.oninput();
-          box.querySelector('button').onclick = () => {
-            const node = select.value,
-              limit = input.valueAsNumber;
-            if (!node || !input.checkValidity()) return input.reportValidity();
-            start(() => hunting(node, limit, price));
           };
         }
       } catch (e) {
