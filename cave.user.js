@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         万界道友 · 洞府执事
 // @namespace    daoyou.cave
-// @version      2.1.1.1
+// @version      2.1.2
 // @description  洞府日课、周常、满炉推演、蜃楼幻境与九境云游、闭关冲关、抓宠与仓库快筛
 // @match        https://play.idaoyou.cn/*
 // @match        https://client.daoyou.org/*
@@ -22,7 +22,7 @@
     home = () => /^\/game\/?$/.test(location.pathname);
   if (window[id]) return;
   window[id] = true;
-  document.documentElement.dataset.dyCaveVersion = '2.1.1.1';
+  document.documentElement.dataset.dyCaveVersion = '2.1.2';
   const uid = () => crypto.randomUUID(),
     sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     sect = '/sects/current/';
@@ -2039,6 +2039,68 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
     return { casts, duration: sim.completedAtMs };
   }
   const tasks = () => req(sect + 'tasks');
+  async function deliveryItems(path, r) {
+    const candidates = async () => (await req(path + '/submission-candidates')).items;
+    const eligible = rows => rows.filter(x => x.eligible && x.item.kind === r.kind)
+      .map(x => x.item).filter(i => !Number.isInteger(pins()[i.id]));
+    let rows = await candidates(), chosen = [], remaining = r.quantity;
+    if (r.kind === 'equipment') {
+      if (remaining !== 1 || !(r.minEquipmentLevel > 0 && r.minEquipmentLevel <= 20)) return [];
+      const previous = new Set(rows.map(x => x.item.id));
+      for (const node of ['TN_BAIQI_01','TN_YUE_01','TN_YW_01','TN_XI_01','TN_BAICAO_01','TN_YULING_01','LX_INNER_01','LX_OUTER_01','DJ_CENTRAL_01']) {
+        const url = '/market/' + node;
+        const shelf = await req(url + '?layer=common');
+        if (!shelf.access?.allowed || shelf.nextRefresh <= Date.now()) continue;
+        const offer = (shelf.listings || []).filter(x => {
+          const e = x.instanceData;
+          return x.definitionId === 'equipment.v6' && e?.slot === r.slot &&
+            e.equipmentLevel >= r.minEquipmentLevel && e.equipmentLevel <= 20 &&
+            !e.essenceIds?.length && !e.formationInscriptions?.some(Boolean) &&
+            x.quantity === 1 && Number.isSafeInteger(x.price) && x.price > 0;
+        }).sort((a,b) => a.price - b.price)[0];
+        if (!offer) continue;
+        const result = await req(url + '/buy', {
+          requestId: uid(), layer: 'common', expectedTotal: offer.price,
+          items: [{listingId: offer.id, quantity: 1}],
+        });
+        const receipt = result.deliveries?.[0];
+        if (result.totalCost !== offer.price || receipt?.listingId !== offer.id ||
+            receipt.quantity !== 1) fail('道装成交待核对，不重复购买');
+        log('坊市购入 ' + offer.name + ' · ' + offer.price + ' 灵石');
+        chosen = eligible(await candidates()).filter(i => !previous.has(i.id) &&
+          !i.isEquipped && i.slot === r.slot && i.name === offer.name &&
+          i.equipmentLevel === offer.instanceData.equipmentLevel);
+        if (chosen.length !== 1) fail('未唯一匹配新购道装，已保留');
+        break;
+      }
+    } else if (['pill','material'].includes(r.kind)) {
+      const min = grade.indexOf(r.minQuality);
+      if (min < 0) return [];
+      const appearance = ['low','middle','high','perfect'];
+      chosen = eligible(rows).filter(i => grade.indexOf(i.quality) >= min &&
+        grade.indexOf(i.quality) <= grade.indexOf('地品') &&
+        (r.kind === 'material' || appearance.includes(i.appearance)))
+        .sort((a,b) => grade.indexOf(a.quality) - grade.indexOf(b.quality) ||
+          appearance.indexOf(a.appearance) - appearance.indexOf(b.appearance));
+    }
+    if (!chosen.length) return [];
+    const kind = r.kind === 'pill' ? 'consumable' : r.kind;
+    const stock = await inventory('bag', kind);
+    if (chosen.some(i => !stock.some(x => x.id === i.id)))
+      stock.push(...await inventory('storage', kind));
+    const items = [], locks = pins();
+    for (const i of chosen) {
+      const x = stock.find(x => x.id === i.id);
+      if (!x || x.equipped || x.locked || x.isLocked || Number.isInteger(locks[i.id]) ||
+          !Number.isInteger(x.revision) || x.name !== i.name) continue;
+      const quantity = Math.min(remaining, x.quantity, i.quantity);
+      if (!(quantity > 0) || (r.kind !== 'material' && quantity < remaining)) continue;
+      items.push({itemId:i.id, revision:x.revision, quantity});
+      remaining -= quantity;
+      if (!remaining) return items;
+    }
+    return [];
+  }
   async function sectTask(t) {
     const k = t.definitionId,
       title = t.presentation.title,
@@ -2095,35 +2157,9 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
             : (await act('execute')).outcome?.data?.battleId;
         if (battleId) await fight(base, battleId, title);
       } else if (t.requirement) {
-        const r = t.requirement;
-        if (grade.indexOf(r.minQuality) < 0 || grade.indexOf(r.minQuality) >= 5)
-          return log(title + ' · 保护高阶或未知品级');
-        const { items } = await req(path + '/submission-candidates');
-        const chosen = items
-          .filter((x) => x.eligible)
-          .map((x) => x.item)
-          .find(
-            (i) =>
-              i.quality === r.minQuality &&
-              i.quantity >= r.quantity &&
-              Number.isInteger(i.revision) &&
-              ((r.kind === 'pill' &&
-                i.appearance === (r.appearance?.grade || 'low')) ||
-                (r.kind === 'equipment' &&
-                  i.source === 'market' &&
-                  !i.equipped) ||
-                (r.kind === 'material' && grade.indexOf(i.quality) <= 2)),
-          );
-        if (!chosen) return log(title + ' · 无符合保护条件的交付物');
-        await act('execute', {
-          items: [
-            {
-              itemId: chosen.id,
-              revision: chosen.revision,
-              quantity: r.quantity,
-            },
-          ],
-        });
+        const items = await deliveryItems(path, t.requirement);
+        if (!items.length) return log(title + ' · 暂无合适交付物');
+        await act('execute', { items });
       }
       await refresh();
     }
@@ -5443,78 +5479,125 @@ article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew]),article[d
       log('已入库 · ' + (b.name || b.speciesId));
     }
   }
-  async function catchBattle(enc, targets) {
-    let s = await req(wildBase + '/sessions', { encounterId: enc.id });
+  const huntKey = () => "dy.hunt.battle." + actor;
+  async function catchBattle(enc, targets, current) {
+    let s = current || await req(wildBase + '/sessions', { encounterId: enc.id });
     const url = wildBase + '/sessions/' + encodeURIComponent(s.sessionId);
+    const battle = s.sessionId;
+    localStorage.setItem(huntKey(), JSON.stringify({battle, enc:{nodeId:enc.nodeId,id:enc.id}, targets}));
     const captured = new Set();
+    let unavailable = 0, noCapacityOrMana = false;
     for (let step = 0; step < 110; step++) {
-      if (s.nodeId !== enc.nodeId) fail('遭遇地点发生变化');
-      if (s.outcome && s.settlement === 'settled') {
-        if (s.outcome !== 'victory') fail('战斗未获胜，已停止');
-        return;
+      if (s.sessionId !== battle || s.nodeId !== enc.nodeId) fail('遭遇地点发生变化');
+      // 服务端异步发奖，终局后只能读状态，不能再次推进回合。
+      if (s.outcome || s.phase === 'ended' || ['pending','settled'].includes(s.settlement)) {
+        const region = await waitWild(enc.nodeId, enc.id, battle);
+        localStorage.removeItem(huntKey());
+        if (s.outcome && s.outcome !== 'victory') fail('战斗未获胜，已结算');
+        if (noCapacityOrMana) fail('法力或容量不足，已清场结算');
+        return region;
       }
-      for (const { event } of s.events || [])
-        if (event.type === 'unitCaptured') captured.add(event.targetId);
-      const live = targets.filter(
-        (t) =>
-          !captured.has(t.unitId) &&
-          s.units.some((u) => u.id === t.unitId && u.hp > 0),
-      );
-      if (!s.outcome && !live.length) {
-        if ((await fight(wildBase, s.sessionId, '捕后清场')) !== 'victory')
-          fail('清场未获胜');
-        return;
-      }
-      if (s.outcome) {
-        s = await req(url);
-        continue;
-      }
-      if (s.pendingCommand) {
-        s = await req(url + '/resolve', { expectedRevision: s.revision });
-        continue;
-      }
-      const opts = s.controlledCommandOptions ?? [s.commandOptions],
-        player = opts.find((o) =>
-          o?.skills.some((a) => a.skillId === 'beast.capture'),
+      try {
+        for (const { event } of s.events || [])
+          if (event.type === 'unitCaptured') captured.add(event.targetId);
+        const live = targets.filter(
+          (t) =>
+            !captured.has(t.unitId) &&
+            s.units.some((u) => u.id === t.unitId && u.hp > 0),
         );
-      const skill = player?.skills.find((a) => a.skillId === 'beast.capture');
-      const target = live.find((t) =>
-        skill?.selectableTargetIds.includes(t.unitId),
-      );
-      if (
-        !target ||
-        !skill.canPreselect ||
-        !player.canSubmit ||
-        skill.executionReasons.includes('capture-capacity') ||
-        !(
-          s.units.find((u) => u.id === player.unitId)?.mp >=
-          10 + creature(target)[1]
-        )
-      )
-        fail('当前无法捕捉，请在野外检查法力、控制或容量');
-      const commands = opts.map((o) => ({
-        unitId: o.unitId,
-        command:
-          o === player
-            ? {
-                type: 'skill',
-                skillId: skill.skillId,
-                targets: [target.unitId],
-              }
-            : { type: 'defend' },
-      }));
-      info.textContent =
-        '捕捉 ' + creature(target)[0] + ' · 第 ' + s.round + ' 回合';
-      const accepted = await req(
-        url + '/commands/' + encodeURIComponent(s.commandOptions.unitId),
-        { expectedRevision: s.revision, commands },
-        null,
-        false,
-        'PUT',
-      );
-      s = await req(url + '/resolve', { expectedRevision: accepted.revision });
+        if (s.pendingCommand) {
+          s = await req(url + '/resolve', { expectedRevision: s.revision });
+          continue;
+        }
+        if (!live.length) {
+          info.textContent = '捕后清场 · 第 ' + s.round + ' 回合';
+          s = await req(url + '/auto', {type:'AUTO', round:s.round, expectedRevision:s.revision});
+          continue;
+        }
+        const opts = s.controlledCommandOptions ?? [s.commandOptions],
+          player = opts.find((o) =>
+            o?.skills.some((a) => a.skillId === 'beast.capture'),
+          );
+        const skill = player?.skills.find((a) => a.skillId === 'beast.capture');
+        const target = live.find((t) =>
+          skill?.selectableTargetIds.includes(t.unitId),
+        );
+        if (
+          !target ||
+          !skill.canPreselect ||
+          !player.canSubmit ||
+          skill.executionReasons.includes('capture-capacity') ||
+          !(
+            s.units.find((u) => u.id === player.unitId)?.mp >=
+            10 + creature(target)[1]
+          )
+        ) {
+          // 控制可能只持续一两回合，先防御；无法恢复捕捉时清场退出。
+          const blocked = skill?.executionReasons?.includes('capture-capacity') ||
+            (target && s.units.find(u => u.id === player.unitId)?.mp < 10 + creature(target)[1]);
+          if (blocked || ++unavailable > 3 || !player?.canSubmit) {
+            noCapacityOrMana = !!blocked;
+            log('当前无法捕捉，自动清场并结算');
+            targets = [];
+            continue;
+          }
+          await req(url + '/commands/' + encodeURIComponent(s.commandOptions.unitId),
+            {expectedRevision:s.revision, commands:opts.map(o => ({unitId:o.unitId, command:{type:'defend'}}))},
+            null, false, 'PUT');
+          s = await req(url);
+          continue;
+        }
+        unavailable = 0;
+        const commands = opts.map((o) => ({
+          unitId: o.unitId,
+          command:
+            o === player
+              ? {
+                  type: 'skill',
+                  skillId: skill.skillId,
+                  targets: [target.unitId],
+                }
+              : { type: 'defend' },
+        }));
+        info.textContent =
+          '捕捉 ' + creature(target)[0] + ' · 第 ' + s.round + ' 回合';
+        const accepted = await req(
+          url + '/commands/' + encodeURIComponent(s.commandOptions.unitId),
+          { expectedRevision: s.revision, commands },
+          null,
+          false,
+          'PUT',
+        );
+        s = accepted.outcome || accepted.phase === 'ended' || ['pending','settled'].includes(accepted.settlement)
+          ? await req(url) : await req(url + '/resolve', { expectedRevision: accepted.revision });
+      } catch (e) {
+        if (stop || !/战斗已结束|战斗回合已变化|战斗版本已变化/.test(e.message)) throw e;
+        s = await req(url);
+      }
     }
     fail('捕捉回合过多，请核对战局');
+  }
+  async function waitWild(node, old, battle) {
+    info.textContent = '等待捕捉结算';
+    let closed = false;
+    for (let i=0; i<45; i++) {
+      const s = await req(wildBase + '/sessions/current');
+      if (s?.sessionId) {
+        if (battle && s.sessionId !== battle) fail('野外战局已切换');
+        if (s.phase !== 'ended' || !s.outcome) fail('另有未结束的战斗');
+        if (s.settlement === 'settled' && !closed) {
+          await req(wildBase + '/sessions/' + encodeURIComponent(s.sessionId),
+            {expectedRevision:s.revision}, null, false, 'DELETE');
+          closed = true;
+        }
+        await sleep(900);
+        continue;
+      }
+      const r = await req(wildBase + '/regions/' + encodeURIComponent(node));
+      if (!r.settlingBattleId && !r.trainingSessionId && (!old || r.encounter?.id !== old)) return r;
+      await sleep(1000);
+    }
+    fail('服务器尚未释放战斗，请稍后继续');
   }
   async function hunting(node, limit, price) {
     const region = () => req(wildBase + '/regions/' + encodeURIComponent(node));
@@ -5538,9 +5621,24 @@ article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew]),article[d
     )
       fail('地点尚未解锁');
     if (r.species.some((x) => !creature(x))) fail('图鉴已更新，请核对地点');
+    const prior = await req(wildBase + '/sessions/current');
+    if (prior?.phase === 'ended' && prior.outcome)
+      r = await waitWild(node, null, prior.sessionId);
+    else if (prior?.sessionId && !r.settlingBattleId && !r.trainingSessionId)
+      r = {...r, settlingBattleId:prior.sessionId};
     while (true) {
-      if (r.settlingBattleId || r.trainingSessionId)
-        fail('已有战斗，请先完成结算');
+      if (r.settlingBattleId || r.trainingSessionId) {
+        const saved = JSON.parse(localStorage.getItem(huntKey()) || 'null');
+        const current = await req(wildBase + '/sessions/current');
+        if (current?.sessionId && current.nodeId === node && saved?.battle === current.sessionId &&
+            saved.enc.nodeId === node) {
+          log('继续上次捕捉战斗');
+          r = await catchBattle(saved.enc, saved.targets, current);
+        } else if (r.settlingBattleId && (!current || current.outcome || current.phase === 'ended')) {
+          r = await waitWild(node);
+        } else fail('其他战斗仍在进行');
+        view = await req(rosterPath);
+      }
       if (!(Number.isSafeInteger(r.qiCost) && r.qiCost > 0))
         fail('寻觅消耗未知');
       const targets = (r.encounter?.combatants || [])
@@ -5563,15 +5661,13 @@ article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew]),article[d
               .map((t) => (t.isMutant ? '变异' : '稀有') + creature(t)[0])
               .join('、'),
         );
-        await catchBattle(r.encounter, targets);
+        r = await catchBattle(r.encounter, targets);
         view = await req(rosterPath);
         const gained = view.beasts.filter((x) => !prev.has(x.id)).length;
         count += gained;
         log('入袋 ' + gained + ' · 累计 ' + count);
         view = await makeRoom(view);
-        const old = r.encounter.id;
-        r = await region();
-        if (r.encounter?.id === old) fail('本场结算尚未同步');
+
         continue;
       }
       if (!(r.beastLureSearches > 0)) {
@@ -8907,4 +9003,3 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
 })();
 
 }
-
