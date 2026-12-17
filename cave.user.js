@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         万界道友 · 洞府执事
 // @namespace    daoyou.cave
-// @version      2.1.3
+// @version      2.1.4
 // @description  洞府日课、周常、满炉推演、蜃楼幻境与九境云游、闭关冲关、抓宠与仓库快筛
 // @match        https://play.idaoyou.cn/*
 // @match        https://client.daoyou.org/*
@@ -22,7 +22,7 @@
     home = () => /^\/game\/?$/.test(location.pathname);
   if (window[id]) return;
   window[id] = true;
-  document.documentElement.dataset.dyCaveVersion = '2.1.3';
+  document.documentElement.dataset.dyCaveVersion = '2.1.4';
   const uid = () => crypto.randomUUID(),
     sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     sect = '/sects/current/';
@@ -5459,12 +5459,21 @@ article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew]),article[d
     });
     log('已使用 ' + item.name);
   }
-  async function lightLure(price) {
+  async function lightLure(price, region) {
     const find = async (where) =>
       (await inventory(where, 'beast_lure')).find(
         (i) => i.definitionId === 'beast.lure.incense',
       );
-    let item = (await find('bag')) || (await find('storage'));
+    let item = await find('bag');
+    if (!item) {
+      const bag = await req('/combat-v6/inventory?location=bag');
+      if (bag.used >= bag.capacity) fail('背包已满，补香需要一个空位');
+      item = await find('storage');
+    }
+    const latest = await region();
+    if (latest.beastLureSearches > 0 || latest.settlingBattleId || latest.trainingSessionId)
+      return latest;
+    if (latest.beastLureSearches !== 0) fail('引妖香余次未知，未购香');
     if (!item) {
       if (!Number.isSafeInteger(price) || price < 0) fail('香价未确认');
       await req('/wanderer/incense', {
@@ -5472,36 +5481,48 @@ article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew]),article[d
         expectedPrice: price,
       });
       log('购香 · ' + price + ' 灵石');
-      item = await find('bag');
+      item = (await find('bag')) || (await find('storage'));
     }
     if (!item) fail('未找到引妖香，请检查背包');
     await useOne(item);
+    for (let i = 0; i < 4; i++) {
+      const next = await region();
+      if (next.beastLureSearches > 0) {
+        log('引妖香已续 · 可寻觅 ' + next.beastLureSearches + ' 次');
+        return next;
+      }
+    }
+    fail('引妖香尚未生效，未重复购香或寻觅');
+  }
+  function storageBatch(view, needed) {
+    const ids = view.lineup.carriedBeastIds;
+    if (ids.length < 7 && ids.length + needed <= 8) return [];
+    const free = Math.max(0, 50 - (view.beasts.length - ids.length));
+    return ids.slice().reverse().filter(id => {
+      const b = view.beasts.find(x => x.id === id);
+      return b && id !== view.lineup.leadBeastId && !b.locked && !b.isLocked;
+    }).slice(0, free);
   }
   async function makeRoom(view, needed = 1) {
-    while (true) {
-      const { beasts, lineup } = view,
-        ids = lineup.carriedBeastIds,
-        stored = beasts.length - ids.length;
-      if (ids.length < 8 && ids.length + needed <= 10) return view;
-      if (stored >= 49) fail('灵兽袋与仓库均接近满员，已停捕');
-      const b = [...ids]
-        .reverse()
-        .filter((i) => i !== lineup.leadBeastId)
-        .map((i) => beasts.find((x) => x.id === i))
-        .find((x) => x && !x.locked && !x.isLocked);
-      if (!b) fail('无可入库的非首发灵兽');
-      view = await req(rosterPath + '/place', {
+    const lead = view.lineup.leadBeastId;
+    for (const id of storageBatch(view, needed)) {
+      const b = view.beasts.find(x => x.id === id);
+      if (!b || b.locked || b.isLocked || id === view.lineup.leadBeastId ||
+          !view.lineup.carriedBeastIds.includes(id)) continue;
+      const result = await req(rosterPath + '/place', {
         beastId: b.id,
         expectedRevision: b.revision,
         location: 'warehouse',
       });
-      if (
-        view.lineup.carriedBeastIds.includes(b.id) ||
-        view.lineup.leadBeastId !== lineup.leadBeastId
-      )
+      view = result?.lineup && result.beasts ? result : await req(rosterPath);
+      if (view.lineup.carriedBeastIds.includes(id) || view.lineup.leadBeastId !== lead)
         fail('灵兽入库待核对');
       log('已入库 · ' + (b.name || b.speciesId));
     }
+    const carried = view.lineup.carriedBeastIds.length;
+    if (carried + needed > 8 || (carried >= 7 && view.beasts.length - carried >= 50))
+      fail('灵兽袋空间不足，仓库已满或其余灵兽受保护');
+    return view;
   }
   const huntKey = () => "dy.hunt.battle." + actor;
   async function catchBattle(enc, targets, current) {
@@ -5676,7 +5697,8 @@ article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew]),article[d
           (await profile()).resources.currency.data.qi < r.qiCost)
       )
         break;
-      view = await makeRoom(view, targets.length);
+      if (targets.length || r.beastBagFull) view = await req(rosterPath);
+      view = await makeRoom(view, Math.max(1, targets.length));
       if (targets.length) {
         const prev = new Set(view.beasts.map((x) => x.id));
         log(
@@ -5694,12 +5716,12 @@ article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew]),article[d
 
         continue;
       }
-      if (!(r.beastLureSearches > 0)) {
-        await lightLure(price);
-        r = await region();
-        if (!(r.beastLureSearches > 0)) fail('未确认香火，停止寻觅');
-      }
       const previous = r.encounter?.id;
+      r = await region();
+      if (r.settlingBattleId || r.trainingSessionId || r.encounter?.id !== previous) continue;
+      if (!(r.beastLureSearches > 0)) r = await lightLure(price, region);
+      if (r.settlingBattleId || r.trainingSessionId || r.encounter?.id !== previous) continue;
+      if (!(r.beastLureSearches > 0)) fail('未确认香火，停止寻觅');
       await req(wildBase + '/explorations', { nodeId: node, requestId: uid() });
       used += r.qiCost;
       info.textContent =
@@ -6396,7 +6418,7 @@ article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew]),article[d
               (Math.floor(input.valueAsNumber / 2) || 0) +
               ' 次 · 稀有及变异 · 自动补香 ' +
               price +
-              ' 灵石/支 · 满8只移入仓库');
+              ' 灵石/支 · 满7只入库，保留出战与锁定灵兽');
           input.oninput();
           box.querySelector('button').onclick = () => {
             const node = select.value,
