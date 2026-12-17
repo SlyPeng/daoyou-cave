@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         万界道友 · 洞府执事
 // @namespace    daoyou.cave
-// @version      2.1.2
+// @version      2.1.3
 // @description  洞府日课、周常、满炉推演、蜃楼幻境与九境云游、闭关冲关、抓宠与仓库快筛
 // @match        https://play.idaoyou.cn/*
 // @match        https://client.daoyou.org/*
@@ -22,7 +22,7 @@
     home = () => /^\/game\/?$/.test(location.pathname);
   if (window[id]) return;
   window[id] = true;
-  document.documentElement.dataset.dyCaveVersion = '2.1.2';
+  document.documentElement.dataset.dyCaveVersion = '2.1.3';
   const uid = () => crypto.randomUUID(),
     sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     sect = '/sects/current/';
@@ -2039,41 +2039,65 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
     return { casts, duration: sim.completedAtMs };
   }
   const tasks = () => req(sect + 'tasks');
+  async function buyTaskEquipment(path, r) {
+    if (r.quantity !== 1 || !(r.minEquipmentLevel > 0 && r.minEquipmentLevel <= 20))
+      fail('委托超出炼气装备范围，未购买');
+    const equipment = location => inventory(location, 'equipment');
+    const nodes = ['TN_BAIQI_01','TN_YUE_01','TN_YW_01','TN_XI_01','TN_BAICAO_01',
+      'TN_YULING_01','LX_INNER_01','LX_OUTER_01','DJ_CENTRAL_01'];
+    for (const node of nodes) {
+      const url = '/market/' + node;
+      const shelf = await req(url + '?layer=common');
+      if (!shelf.access?.allowed || shelf.nextRefresh <= Date.now()) continue;
+      const offer = shelf.listings.filter(x => {
+        const e = x.instanceData;
+        return x.definitionId === 'equipment.v6' && e?.slot === r.slot &&
+          e.equipmentLevel >= r.minEquipmentLevel && e.equipmentLevel <= 20 &&
+          !e.formationInscriptions?.some(Boolean) && x.quantity === 1 &&
+          Number.isSafeInteger(x.price) && x.price > 0;
+      }).sort((a,b) => a.price - b.price)[0];
+      if (!offer) continue;
+      // 坊市发货会重新生成道装 ID，背包溢出则发到仓库。
+      const before = new Set([...(await equipment('bag')), ...(await equipment('storage')),
+        ...(await req(path + '/submission-candidates')).items.map(x => x.item)].map(x => x.id));
+      const result = await req(url + '/buy', {
+        requestId: uid(), layer: 'common', expectedTotal: offer.price,
+        items: [{listingId: offer.id, quantity: 1}],
+      });
+      const receipt = result.deliveries?.[0];
+      if (result.totalCost !== offer.price || result.deliveries?.length !== 1 ||
+          receipt?.listingId !== offer.id || receipt.quantity !== 1 ||
+          !['bag','storage'].includes(receipt.location)) fail('成交回执异常，未交付');
+      log('坊市购入 ' + offer.name + ' · ' + offer.price + ' 灵石 · ' +
+        (receipt.location === 'storage' ? '仓库' : '背包'));
+      const item = offer.instanceData;
+      const fresh = (await equipment(receipt.location)).filter(x => {
+        const e = x.instanceData;
+        return !before.has(x.id) && x.definitionId === offer.definitionId &&
+          x.location === receipt.location && x.quantity === 1 && !x.equipped &&
+          !x.locked && !x.isLocked && !Number.isInteger(pins()[x.id]) &&
+          Number.isInteger(x.revision) && e.slot === r.slot && e.name === item.name &&
+          e.equipmentLevel === item.equipmentLevel && e.templateId === item.templateId &&
+          e.createdAt === item.createdAt && !e.formationInscriptions?.some(Boolean);
+      });
+      if (fresh.length !== 1) fail('无法唯一确认本次新购道装，未交付');
+      const x = fresh[0];
+      const {items} = await req(path + '/submission-candidates');
+      if (!items.some(({eligible,item:i}) => eligible && i.id === x.id && i.kind === 'equipment' &&
+          !i.isEquipped && i.slot === r.slot && i.equipmentLevel === item.equipmentLevel))
+        fail('本次新购道装不可交付，已保留');
+      return [{itemId:x.id, revision:x.revision, quantity:1}];
+    }
+    fail('各凡市暂无对应部位的炼气装，未使用旧装备');
+  }
   async function deliveryItems(path, r) {
-    const candidates = async () => (await req(path + '/submission-candidates')).items;
+    if (r.kind === 'equipment')
+      return navigator.locks.request('dy-market-purchase-v058', () => buyTaskEquipment(path, r));
+    const rows = (await req(path + '/submission-candidates')).items;
     const eligible = rows => rows.filter(x => x.eligible && x.item.kind === r.kind)
       .map(x => x.item).filter(i => !Number.isInteger(pins()[i.id]));
-    let rows = await candidates(), chosen = [], remaining = r.quantity;
-    if (r.kind === 'equipment') {
-      if (remaining !== 1 || !(r.minEquipmentLevel > 0 && r.minEquipmentLevel <= 20)) return [];
-      const previous = new Set(rows.map(x => x.item.id));
-      for (const node of ['TN_BAIQI_01','TN_YUE_01','TN_YW_01','TN_XI_01','TN_BAICAO_01','TN_YULING_01','LX_INNER_01','LX_OUTER_01','DJ_CENTRAL_01']) {
-        const url = '/market/' + node;
-        const shelf = await req(url + '?layer=common');
-        if (!shelf.access?.allowed || shelf.nextRefresh <= Date.now()) continue;
-        const offer = (shelf.listings || []).filter(x => {
-          const e = x.instanceData;
-          return x.definitionId === 'equipment.v6' && e?.slot === r.slot &&
-            e.equipmentLevel >= r.minEquipmentLevel && e.equipmentLevel <= 20 &&
-            !e.essenceIds?.length && !e.formationInscriptions?.some(Boolean) &&
-            x.quantity === 1 && Number.isSafeInteger(x.price) && x.price > 0;
-        }).sort((a,b) => a.price - b.price)[0];
-        if (!offer) continue;
-        const result = await req(url + '/buy', {
-          requestId: uid(), layer: 'common', expectedTotal: offer.price,
-          items: [{listingId: offer.id, quantity: 1}],
-        });
-        const receipt = result.deliveries?.[0];
-        if (result.totalCost !== offer.price || receipt?.listingId !== offer.id ||
-            receipt.quantity !== 1) fail('道装成交待核对，不重复购买');
-        log('坊市购入 ' + offer.name + ' · ' + offer.price + ' 灵石');
-        chosen = eligible(await candidates()).filter(i => !previous.has(i.id) &&
-          !i.isEquipped && i.slot === r.slot && i.name === offer.name &&
-          i.equipmentLevel === offer.instanceData.equipmentLevel);
-        if (chosen.length !== 1) fail('未唯一匹配新购道装，已保留');
-        break;
-      }
-    } else if (['pill','material'].includes(r.kind)) {
+    let chosen = [], remaining = r.quantity;
+    if (['pill','material'].includes(r.kind)) {
       const min = grade.indexOf(r.minQuality);
       if (min < 0) return [];
       const appearance = ['low','middle','high','perfect'];
