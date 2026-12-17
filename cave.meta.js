@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         万界道友 · 洞府执事
 // @namespace    daoyou.cave
-// @version      2.1.1.3
-// @description  洞府日课、周常、满炉推演、蜃楼幻境与九境云游、闭关冲关、抓宠、仓库快筛与自动回血回蓝
+// @version      2.1.5
+// @description  洞府日课、周常、满炉推演、蜃楼幻境与九境云游、闭关冲关、抓宠与仓库快筛
 // @match        https://play.idaoyou.cn/*
 // @match        https://client.daoyou.org/*
 // @grant        none
