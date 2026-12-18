@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         万界道友 · 斗法光影
 // @namespace    daoyou.usagi.combat
-// @version      6.4.0
-// @description  斗法光影、水墨锻造与灵兽融合，逐牌揭晓继承技能。
+// @version      6.4.1
+// @description  斗法光影、水墨锻造与灵兽融合，逐项点亮与手动翻牌。
 // @match        https://play.idaoyou.cn/*
 // @match        http://localhost:5173/*
 // @match        http://127.0.0.1:5173/*
@@ -5707,7 +5707,7 @@
     速宠: '高级迅捷 高级隐身 高级避厄 高级涅槃重生 凌风掠影',
   };
   const title = (id) => skills[id]?.name || id;
-  function plan(parents, child) {
+  function plan(parents, child, manual = false) {
     const breed = species[child.speciesId];
     if (!breed || !Array.isArray(child.skills)) return;
     const got = new Set(child.skills),
@@ -5724,14 +5724,14 @@
     if (breed.name === '谛听') top.add('观照万象');
     if (breed.name === '金乌') top.add('十日横空');
     const count = [...got].filter((id) => top.has(title(id))).length;
-    const rank = ['C', 'B', 'A', 'S', 'SS', 'SSS'][Math.min(count, 5)];
+
     let time = 2560;
     const cards = candidates.map((id, index) => {
       const win = got.has(id),
         rare = win && top.has(title(id)),
-        duration = rare ? 665 : 246;
+        duration = rare ? 1320 : 330;
       if (index && index % 14 === 0) time += 1080;
-      const start = time;
+      const start = manual ? Infinity : time;
       time += duration + (rare ? 252 : 40);
       return { id, win, rare, duration, start };
     });
@@ -5740,20 +5740,19 @@
       child,
       breed,
       role,
-      rank,
+      manual,
       count,
       cards,
       core,
-      finish: time,
-      end: time + 2100,
+      finish: manual && cards.length ? Infinity : time,
+      end: manual && cards.length ? Infinity : time + 2100,
     };
   }
   const clamp = (x) => Math.max(0, Math.min(x, 1)),
     ease = (x) => 1 - (1 - clamp(x)) ** 3,
     TAU = 2 * Math.PI;
   function renderer(canvas, model) {
-    const { parents, child, breed, role, rank, count, cards, core, finish } =
-      model;
+    const { parents, child, breed, role, manual, count, cards, core } = model;
     const g = canvas.getContext('2d'),
       images = new Map();
     function load(src) {
@@ -5816,18 +5815,40 @@
     function tile(card, i, x, y, t, deal) {
       const u = ease((t - deal - i * 25) / 405);
       if (!u) return;
-      const flip = clamp((t - card.start) / card.duration),
+      const age = t - card.start,
+        flip = manual ? clamp(age / 360) : 1,
         front = flip >= 0.5;
-      const hot = card.rare && front,
-        flash = hot ? clamp(1 - (flip - 0.5) * 2) : 0;
+      const shown = age >= (manual ? 180 : 0),
+        hot = shown && card.rare,
+        miss = shown && !card.win;
+      const phase = clamp(
+        (age - (manual ? 180 : 0)) / (card.duration - (manual ? 180 : 0)),
+      );
+      const flash = hot ? Math.sin(Math.PI * phase) ** 2 : 0;
       g.save();
       g.translate(
         500 + (x - 500) * u,
         163 + (y - 163) * u - 48 * Math.sin(u * Math.PI),
       );
       g.rotate((1 - u) * (i % 2 ? 1 : -1) * TAU);
-      const scale = u * (1 + 0.17 * Math.sin(flip * Math.PI));
-      if (flash) shine(0, 0, 140 * flash + 35, '#ffc047');
+      const bounce = hot
+        ? 0.42 * Math.sin(Math.PI * phase) ** 2 +
+          0.08 * Math.sin(phase * 4 * Math.PI) * Math.sin(Math.PI * phase)
+        : 0.13 * Math.sin(phase * Math.PI);
+      const scale = u * (1 + bounce);
+      if (flash) {
+        g.save();
+        g.globalAlpha = 0.95 * flash;
+        shine(0, 0, 172, '#ffbb25');
+        orbit(0, 0, 98 + phase * 22, phase * 4, '#ffc032');
+        g.rotate(phase * 1.8);
+        for (let j = 0; j < 16; j++) {
+          g.rotate(TAU / 16);
+          g.fillStyle = j % 2 ? '#ffeb91' : '#fffcdf';
+          g.fillRect(83, -2, 26 + 38 * flash, 4);
+        }
+        g.restore();
+      }
       g.scale(
         Math.max(0.015, Math.abs(Math.cos(Math.PI * flip))) * scale,
         scale,
@@ -5838,8 +5859,16 @@
         120,
         130,
         9,
-        !front ? '#193d40' : hot ? '#ffedb9' : card.win ? '#f9f5df' : '#dedbd0',
-        hot ? '#c57711' : front && !card.win ? '#a5a094' : '#aa8951',
+        !front
+          ? '#193d40'
+          : hot
+            ? '#ffedb9'
+            : miss
+              ? '#a4a39e'
+              : shown
+                ? '#b7efd7'
+                : '#f8f4e5',
+        hot ? '#c57711' : miss ? '#777773' : shown ? '#15815c' : '#aa8951',
       );
       box(
         -55,
@@ -5848,7 +5877,15 @@
         120,
         6,
         null,
-        !front ? '#ae925f' : hot ? '#e8ad3b' : card.win ? '#67988a' : '#c2bfb5',
+        !front
+          ? '#ae925f'
+          : hot
+            ? '#e8ad3b'
+            : miss
+              ? '#868786'
+              : shown
+                ? '#339772'
+                : '#d8c9a9',
       );
       if (!front) {
         orbit(0, 0, 35, 0.4, '#ad9565');
@@ -5857,17 +5894,39 @@
         text('◆', 0, 47, 11, '#c7a869');
       } else {
         const label = title(card.id);
-        g.globalAlpha = card.win ? 1 : 0.47;
+        g.globalAlpha = miss ? 0.42 : 1;
+        if (miss) g.filter = 'grayscale(1)';
         icon(skills[card.id]?.icon, 0, -27, 55, label[0]);
+        g.filter = 'none';
         g.globalAlpha = 1;
-        text(label, 0, 13, 19, card.win ? '#302719' : '#716c62', 103);
+        text(label, 0, 13, 19, miss ? '#484947' : '#302719', 103);
         text(
-          hot ? 'SSS · 继承' : card.win ? '✓ 继承' : '未继承',
+          !shown ? '◇' : hot ? 'SSS · 继承' : card.win ? '✓ 继承' : '未继承',
           0,
           42,
           18,
-          hot ? '#ae460f' : card.win ? '#187565' : '#70695f',
+          !shown
+            ? '#ab9162'
+            : hot
+              ? '#ae460f'
+              : card.win
+                ? '#187565'
+                : '#70695f',
         );
+      }
+      if (flash) {
+        g.globalAlpha = flash;
+        g.strokeStyle = '#ffffe7';
+        g.lineWidth = 4;
+        g.strokeRect(-56, -61, 112, 122);
+        g.fillStyle = '#fffbe3';
+        for (let j = 0; j < 6; j++) {
+          let a = (TAU * j) / 6 + phase * 2,
+            x = 51 * Math.cos(a),
+            y = 55 * Math.sin(a);
+          g.fillRect(x - 9, y - 1, 18, 2);
+          g.fillRect(x - 1, y - 9, 2, 18);
+        }
       }
       g.restore();
     }
@@ -5940,50 +5999,38 @@
           '#8f4f20',
           680,
         );
-      let page = 0;
-      for (let j = 14; j < cards.length; j += 14)
-        if (t >= cards[j].start - 820) page = j;
-      const visible = cards.slice(page, page + 14),
-        deal = page ? cards[page].start - 820 : 1770;
-      const seen = cards.filter((c) => t >= c.start + c.duration / 2),
+      const page = currentPage(model, t),
+        visible = cards.slice(page, page + 14),
+        deal = page
+          ? manual
+            ? model.deals[page]
+            : cards[page].start - 820
+          : 1770;
+      const seen = cards
+          .filter((c) => t >= c.start + (manual ? 180 : 0))
+          .sort((a, b) => a.start - b.start),
         hits = seen.filter((c) => c.win).length;
       text('已揭  ' + seen.length + ' / ' + cards.length, 170, 276, 21);
       text('继承  ' + hits + ' 项', 835, 276, 21);
-      visible.forEach((c, i) => {
-        const cols = Math.min(7, visible.length - Math.floor(i / 7) * 7);
-        tile(
-          c,
-          i,
-          500 + ((i % 7) - (cols - 1) / 2) * 135,
-          (visible.length > 7 ? 403 : 476) + Math.floor(i / 7) * 146,
-          t,
-          deal,
-        );
-      });
       const active = seen.at(-1);
-      if (t >= finish) {
-        const s = ease((t - finish) / 360);
-        g.save();
-        g.translate(790, 139);
-        g.scale(s, s);
-        g.rotate(-0.09);
-        box(-71, -65, 142, 130, 11, '#963928', '#bd8243');
-        box(-65, -59, 130, 118, 8, null, '#f7ddac');
-        text('品  评', 0, -33, 18, '#fff0c8');
-        text(rank, 0, 13, 54, '#fff3cb');
-        g.restore();
-        text('共 ' + child.skills.length + ' 技能', 215, 123, 27);
-        text('SSS 技能 × ' + count, 215, 165, 22, '#99521b');
-        text('合契已成', 500, 631, 22, '#974222');
+      for (const top of [false, true])
+        visible.forEach((c, i) => {
+          if ((c.rare && t >= c.start && t < c.start + c.duration) !== top)
+            return;
+          const [x, y] = position(visible.length, i);
+          tile(c, i, x, y, t, deal);
+        });
+      if (t >= model.finish) {
+        text(
+          '合契已成　共 ' + child.skills.length + ' 技能　·　SSS × ' + count,
+          500,
+          630,
+          22,
+          '#974222',
+        );
+      } else if (manual) {
+        text('点击卡牌揭晓', 500, 630, 21);
       } else if (active) {
-        const a = t - active.start - active.duration / 2;
-        if (active.rare && a < 560) {
-          g.save();
-          g.globalAlpha = clamp(1 - a / 560);
-          shine(500, 147, 201, '#ffbd38');
-          orbit(500, 145, 119 + a * 0.16, t / 200, '#e19c28');
-          g.restore();
-        }
         text(
           title(active.id) +
             '  ·  ' +
@@ -5996,9 +6043,113 @@
       }
     };
   }
+  function position(n, i) {
+    const cols = Math.min(7, n - Math.floor(i / 7) * 7);
+    return [
+      500 + ((i % 7) - (cols - 1) / 2) * 135,
+      (n > 7 ? 403 : 476) + Math.floor(i / 7) * 146,
+    ];
+  }
+  function currentPage(model, t) {
+    let page = 0;
+    for (let j = 14; j < model.cards.length; j += 14)
+      if (t >= (model.manual ? model.deals?.[j] : model.cards[j].start - 820))
+        page = j;
+    return page;
+  }
+  function openCards(model, t, canvas, event) {
+    if (!model.manual || t < 2560 || Number.isFinite(model.finish))
+      return false;
+    const page = currentPage(model, t),
+      slice = model.cards.slice(page, page + 14);
+    if (page && t < model.deals[page] + 760) return false;
+    let selected = slice;
+    if (event) {
+      const rect = canvas.getBoundingClientRect();
+      const x = ((event.clientX - rect.left) * 1000) / rect.width,
+        y = ((event.clientY - rect.top) * 660) / rect.height;
+      selected = slice.filter((c, i) => {
+        const [cx, cy] = position(slice.length, i);
+        return Math.abs(cx - x) <= 60 && Math.abs(cy - y) <= 65;
+      });
+    }
+    const fresh = selected.filter((c) => !Number.isFinite(c.start));
+    if (!fresh.length) return false;
+    for (const c of fresh) c.start = t;
+    if (slice.every((c) => Number.isFinite(c.start))) {
+      let end = Math.max(...slice.map((c) => c.start + c.duration)) + 180;
+      for (let j = page + 14; j < model.cards.length; j += 14) {
+        model.deals ??= {};
+        model.deals[j] = end;
+        if (event) return true;
+        const next = model.cards.slice(j, j + 14);
+        for (const c of next) c.start = end + 820;
+        end += 1000 + Math.max(...next.map((c) => c.duration));
+      }
+      model.finish = end;
+      model.end = end + 2100;
+    }
+    return true;
+  }
   const key = Symbol.for('daoyou.fusion.ceremony');
 if (window[key]) return;
 const original = window.fetch;
+const setting = 'dy.fusion.manual';
+function manualEnabled() {
+  try {
+    return localStorage.getItem(setting) === '1';
+  } catch {
+    return false;
+  }
+}
+function controls() {
+  const panel = document.querySelector(
+    'section[aria-label="左侧灵兽"]',
+  )?.nextElementSibling;
+  const menu = document.querySelector('#dy-body');
+  for (const root of [panel, menu]) {
+    if (!root || root.querySelector('[data-fusion-settings]')) continue;
+    const options = document.createElement('details');
+    options.dataset.fusionSettings = '';
+    options.style.cssText =
+      'font-size:13px;margin:6px 0;text-align:center;cursor:pointer';
+    options.innerHTML =
+      '<summary>斗法光影</summary><label><input type="checkbox" role="switch"> 合宠手动翻牌</label>';
+    const input = options.querySelector('input');
+    input.checked = manualEnabled();
+    input.onchange = () => {
+      try {
+        localStorage.setItem(setting, input.checked ? '1' : '0');
+      } catch {}
+      for (const other of document.querySelectorAll(
+        '[data-fusion-settings] input',
+      ))
+        other.checked = input.checked;
+    };
+    root.append(options);
+  }
+}
+controls();
+let pending = false;
+new MutationObserver((changes) => {
+  if (
+    pending ||
+    !changes.some((row) =>
+      [...row.addedNodes].some(
+        (n) =>
+          n.nodeType === 1 &&
+          (n.matches('#dy-body,section[aria-label="左侧灵兽"]') ||
+            n.querySelector('#dy-body,section[aria-label="左侧灵兽"]')),
+      ),
+    )
+  )
+    return;
+  pending = true;
+  requestAnimationFrame(() => {
+    pending = false;
+    controls();
+  });
+}).observe(document.body, { childList: true, subtree: true });
 function readParent(side, id) {
   const panel = document.querySelector(
     'section[aria-label="' + side + '侧灵兽"]',
@@ -6019,13 +6170,14 @@ function show(model) {
   canvas.height = 660;
   canvas.style.cssText = 'display:block;width:100%;height:auto';
   host.style.cssText =
-    'position:fixed;inset:0;margin:auto;padding:0;width:min(97vw,920px,144vh);max-width:none;max-height:none;border:1px solid #a98647;border-radius:6px;box-shadow:0 0 0 100vmax #141e1dc9;cursor:pointer';
+    'position:fixed;inset:0;margin:auto;padding:0;width:min(97vw,920px,131vh);max-width:none;max-height:none;border:1px solid #a98647;border-radius:6px;box-shadow:0 0 0 100vmax #141e1dc9;cursor:pointer';
   host.setAttribute('aria-label', '灵兽融合，点击跳过');
   host.append(canvas);
   const draw = renderer(canvas, model),
     url = location.href;
   return new Promise((resolve) => {
-    let raf,
+    let enable,
+      raf,
       last = -100,
       done = false;
     function stop() {
@@ -6039,9 +6191,14 @@ function show(model) {
       resolve();
     }
     const start = performance.now(),
-      timer = setTimeout(stop, model.end + 450);
+      timer = setTimeout(stop, model.manual ? 300000 : model.end + 450);
     function tick(now) {
+      raf = 0;
       const time = now - start;
+      if (time >= 2560 && enable) {
+        enable();
+        enable = null;
+      }
       if (time >= model.end || url !== location.href || !host.isConnected)
         return stop();
       try {
@@ -6049,13 +6206,56 @@ function show(model) {
           draw(time);
           last = time;
         }
+        if (
+          model.manual &&
+          !Number.isFinite(model.finish) &&
+          time >= 2600 &&
+          !model.cards.some(
+            (c) =>
+              Number.isFinite(c.start) && time < c.start + c.duration + 100,
+          ) &&
+          !Object.values(model.deals || {}).some((at) => time < at + 850)
+        )
+          return;
         raf = requestAnimationFrame(tick);
       } catch {
         stop();
       }
     }
     try {
-      host.onclick = host.oncancel = stop;
+      host.oncancel = stop;
+      if (model.manual) {
+        host.setAttribute('aria-label', '灵兽融合，手动翻牌');
+        const row = document.createElement('div');
+        row.style.cssText =
+          'display:flex;justify-content:center;gap:14px;background:#f4efe4;padding:6px';
+        const button = (label, handler) => {
+          const el = document.createElement('button');
+          el.type = 'button';
+          el.textContent = label;
+          el.onclick = handler;
+          el.style.cssText =
+            'border-radius:4px;background:#245650;color:#fff4d6;padding:5px 17px;font-size:15px;cursor:pointer';
+          row.append(el);
+          return el;
+        };
+        function turn(event) {
+          const time = performance.now() - start;
+          if (!openCards(model, time, canvas, event)) return;
+          if (Number.isFinite(model.finish)) all.hidden = true;
+          if (!raf) raf = requestAnimationFrame(tick);
+        }
+        canvas.onclick = turn;
+        const all = button('全部翻开', () => turn());
+        all.disabled = true;
+        all.style.opacity = '.5';
+        button('直接看结果', stop);
+        host.append(row);
+        enable = () => {
+          all.disabled = false;
+          all.style.opacity = '1';
+        };
+      } else host.onclick = stop;
       document.addEventListener('visibilitychange', stop);
       window.addEventListener('pagehide', stop);
       document.body.append(host);
@@ -6088,7 +6288,9 @@ window.fetch = function (input, init) {
       try {
         const body = await response.clone().json();
         const model =
-          body.success && body.data?.result && plan(pair, body.data.result);
+          body.success &&
+          body.data?.result &&
+          plan(pair, body.data.result, manualEnabled());
         if (model && location.href === url && !document.hidden)
           await show(model);
       } catch (error) {
