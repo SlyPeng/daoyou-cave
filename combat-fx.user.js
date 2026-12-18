@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         万界道友 · 斗法光影
 // @namespace    daoyou.usagi.combat
-// @version      6.3.1
-// @description  斗法光影与水墨锻造，挥锤迸词、滚动定格、附灵与器蕴器诀光效。
+// @version      6.4.0
+// @description  斗法光影、水墨锻造与灵兽融合，逐牌揭晓继承技能。
 // @match        https://play.idaoyou.cn/*
 // @match        http://localhost:5173/*
 // @match        http://127.0.0.1:5173/*
@@ -5370,11 +5370,17 @@
     const strikes = [470, 1050, 1580, 2090],
       sparks = [],
       words = [];
-    const reels = lines.map((text, i) => ({
-      text,
-      stop: 2000 + (700 * i) / Math.max(1, lines.length - 1),
-      strip: Array.from({ length: 32 }, rand),
-    }));
+    const revealAt = 2660;
+    const drums = [
+      {
+        text: '◆',
+        stop: revealAt,
+        strip: Array.from({ length: 40 }, () =>
+          Array.from({ length: 5 }, rand).join('　·　'),
+        ),
+      },
+    ];
+    const fixed = [{ text: lines.join('　·　'), stop: revealAt, strip: [] }];
     return new Promise((resolve) => {
       let raf,
         timeout,
@@ -5427,7 +5433,7 @@
         }
         const age = t - (strikes[hit - 1] ?? -1000),
           charge = clamp((t - 1650) / 960),
-          bloom = clamp((t - 2060) / 520);
+          bloom = clamp((t - revealAt) / 330);
         const light = colors[tier];
         glow(70 + hit * 18, '#ff7926', 0.23 + charge * 0.52);
         if (t < 2530) {
@@ -5451,7 +5457,7 @@
             g.rotate(Math.PI / 14);
             const c = tier === 4 ? spectrum[i % 7] : light;
             const length =
-              (i % 2 ? 231 : 376) *
+              (tier === 4 ? (i % 2 ? 380 : 545) : i % 2 ? 231 : 376) *
               (0.45 + 0.55 * charge) *
               (tier === 1 ? 0.75 : 1);
             const ramp = g.createLinearGradient(0, 0, length, 0);
@@ -5472,14 +5478,31 @@
           );
           g.save();
           g.translate(480, 302);
-          g.scale(1, 0.47);
+          g.scale(1, tier === 4 ? 0.4 : 0.47);
           g.rotate(t / 1100);
+          if (tier === 4) {
+            for (let i = 0; i < 7; i++) {
+              const a = (i * 2 * Math.PI) / 7;
+              g.beginPath();
+              g.arc(0, 0, 412 * charge, a, a + 0.9);
+              g.lineWidth = 58;
+              g.globalAlpha = 0.28 * bloom;
+              g.strokeStyle = spectrum[i];
+              g.stroke();
+            }
+          }
           for (let j = 0; j < (tier === 2 || tier === 4 ? 2 : 1); j++)
             for (let i = 0; i < 7; i++) {
               g.beginPath();
-              g.arc(0, 0, (213 + j * 81) * charge, i * 0.898, i * 0.898 + 0.86);
+              g.arc(
+                0,
+                0,
+                (tier === 4 ? 343 + j * 108 : 213 + j * 81) * charge,
+                i * 0.898,
+                i * 0.898 + 0.86,
+              );
               g.strokeStyle = tier === 4 ? spectrum[i] : light;
-              g.lineWidth = 5;
+              g.lineWidth = tier === 4 ? 10 : 5;
               g.globalAlpha = bloom;
               g.stroke();
             }
@@ -5513,8 +5536,9 @@
           g.fillText(w.label, x, y);
         }
         g.globalAlpha = 1;
-        const width = Math.min(876, Math.max(286, lines.length * 198)),
-          slot = width / lines.length;
+        const reels = t < revealAt ? drums : fixed;
+        const width = 850,
+          slot = width / reels.length;
         g.save();
         g.translate(480, 62);
         // Lacquer frame, individual ivory drums and a single central payline.
@@ -5625,7 +5649,7 @@
       }
       function tick(now) {
         const t = now - start;
-        if (t >= 3570 || location.href !== url || !host.isConnected)
+        if (t >= 3890 || location.href !== url || !host.isConnected)
           return finish();
         try {
           if (t - last >= 31) {
@@ -5637,7 +5661,7 @@
           finish();
         }
       }
-      timeout = setTimeout(finish, 3800);
+      timeout = setTimeout(finish, 4200);
       host.onclick = finish;
       host.oncancel = finish;
       document.addEventListener('visibilitychange', finish);
@@ -5670,5 +5694,412 @@
     });
   };
   window[key]=true;
+;
+})();
+
+// Spirit fusion. Show the server's actual inheritance decisions.
+(() => {
+  const { species, skills, background } = {"species":{"combat.wild.species.spirit-fox":{"name":"烛尾狐","icon":"/assets/icons/beast-spirit-fox.webp","core":["beast.spirit-flame"],"role":"法宠"},"combat.wild.species.rock-boar":{"name":"钢背猪","icon":"/assets/icons/beast-rock-boar.webp","core":[],"role":"肉宠"},"combat.wild.species.wind-wolf":{"name":"精灵狼","icon":"/assets/icons/beast-wind-wolf.webp","core":[],"role":"物理宠"},"combat.wild.species.mimi":{"name":"咪咪","icon":"/assets/icons/beast-mimi.webp","core":[],"role":"物理宠"},"combat.wild.species.fire-crow":{"name":"火鸦","icon":"/assets/icons/beast-fire-crow.webp","core":["beast.wildfire"],"role":"法宠"},"combat.wild.species.red-tail-scorpion":{"name":"双尾蝎","icon":"/assets/icons/beast-red-tail-scorpion.webp","core":["beast.advanced-poison"],"role":"物理宠"},"combat.wild.species.stoneback-bear":{"name":"抱月熊","icon":"/assets/icons/beast-stoneback-bear.webp","core":[],"role":"肉宠"},"combat.wild.species.snow-crane":{"name":"琉璃鹤","icon":"/assets/icons/beast-snow-crane.webp","core":[],"role":"速宠"},"combat.wild.species.moon-marten":{"name":"无影貂","icon":"/assets/icons/beast-moon-marten.webp","core":["beast.stealth"],"role":"速宠"},"combat.wild.species.dark-shell-turtle":{"name":"蛇颈玄龟","icon":"/assets/icons/beast-snake-neck-turtle.webp","core":["beast.advanced-defense"],"role":"肉宠"},"combat.wild.species.ink-jiao":{"name":"墨蛟","icon":"/assets/icons/beast-ink-jiao.webp","core":["beast.flood"],"role":"法宠"},"combat.wild.species.silverwing-mantis":{"name":"银翅螳螂","icon":"/assets/icons/beast-silverwing-mantis.webp","core":[],"role":"物理宠"},"combat.wild.species.rock-horn-rhino":{"name":"狰","icon":"/assets/icons/beast-zheng.webp","core":[],"role":"物理宠"},"combat.wild.species.three-legged-golden-toad":{"name":"三足金蟾","icon":"/assets/icons/beast-three-legged-golden-toad.webp","core":["beast.wildfire"],"role":"法宠"},"combat.wild.species.thunder-peng":{"name":"雷鹏","icon":"/assets/icons/beast-thunder-peng.webp","core":["beast.thunderstorm"],"role":"法宠"},"combat.wild.species.six-eyed-ape":{"name":"六目灵猿","icon":"/assets/icons/beast-six-eyed-ape.webp","core":["beast.advanced-perception"],"role":"物理宠"},"combat.wild.species.ghost-lantern-butterfly":{"name":"冥灯蝶","icon":"/assets/icons/beast-ghost-lantern-butterfly.webp","core":["beast.ghost"],"role":"速宠"},"combat.wild.species.nether-tiger":{"name":"幽冥虎","icon":"/assets/icons/beast-nether-tiger.webp","core":["beast.advanced-exorcism","beast.spirit-flame"],"role":"物理宠"},"combat.wild.species.mingshe":{"name":"鸣蛇","icon":"/assets/icons/beast-mingshe.webp","core":[],"role":"法宠"},"combat.wild.species.shen-clam":{"name":"蜃蚌","icon":"/assets/icons/beast-shen-clam.webp","core":["beast.water-attack"],"role":"肉宠"},"combat.wild.species.qingluan":{"name":"青鸾","icon":"/assets/icons/beast-qingluan.webp","core":[],"role":"速宠"},"combat.wild.species.xiezhi":{"name":"獬豸","icon":"/assets/icons/beast-xiezhi.webp","core":[],"role":"肉宠"},"combat.wild.species.nine-tailed-fox":{"name":"九尾狐","icon":"/assets/icons/beast-nine-tailed-fox.webp","core":["beast.water-attack"],"role":"法宠"},"combat.wild.species.huodou":{"name":"祸斗","icon":"/assets/icons/beast-huodou.webp","core":["beast.wildfire"],"role":"法宠"},"combat.wild.species.xuangui":{"name":"旋龟","icon":"/assets/icons/beast-xuangui.webp","core":[],"role":"肉宠"},"combat.wild.species.zhuyan":{"name":"朱厌","icon":"/assets/icons/beast-zhuyan.webp","core":[],"role":"物理宠"},"combat.wild.species.bifang":{"name":"毕方","icon":"/assets/icons/beast-bifang.webp","core":["beast.wildfire"],"role":"法宠"},"combat.wild.species.baize":{"name":"白泽","icon":"/assets/icons/beast-baize.webp","core":[],"role":"法宠"},"combat.wild.species.qiongqi":{"name":"穷奇","icon":"/assets/icons/beast-qiongqi.webp","core":[],"role":"物理宠"},"combat.wild.species.taotie":{"name":"饕餮","icon":"/assets/icons/beast-taotie.webp","core":[],"role":"物理宠"},"combat.wild.species.yinglong":{"name":"应龙","icon":"/assets/icons/beast-yinglong.webp","core":["beast.flood"],"role":"法宠"},"combat.wild.species.golden-crow":{"name":"金乌","icon":"/assets/icons/beast-golden-crow.webp","core":["beast.wildfire"],"role":"法宠"},"combat.wild.species.qilin":{"name":"麒麟","icon":"/assets/icons/beast-qilin.webp","core":[],"role":"肉宠"},"combat.wild.species.diting":{"name":"谛听","icon":"/assets/icons/beast-diting.webp","core":["beast.advanced-perception"],"role":"法宠"}},"skills":{"beast.spirit-flame":{"name":"灵火"},"beast.combo":{"name":"连击","icon":"/assets/icons/beast-skill-combo-totem-v2.webp"},"beast.advanced-combo":{"name":"高级连击","icon":"/assets/icons/beast-skill-combo-totem-v2.webp"},"beast.counter":{"name":"反击","icon":"/assets/icons/beast-skill-counter-totem-v2.webp"},"beast.advanced-counter":{"name":"高级反击","icon":"/assets/icons/beast-skill-counter-totem-v2.webp"},"beast.critical":{"name":"必杀","icon":"/assets/icons/beast-skill-critical-totem-v2.webp"},"beast.advanced-critical":{"name":"高级必杀","icon":"/assets/icons/beast-skill-critical-totem-v2.webp"},"beast.spell-critical":{"name":"灵法会心","icon":"/assets/icons/beast-skill-spell-critical-totem-v2.webp"},"beast.advanced-spell-critical":{"name":"高级灵法会心","icon":"/assets/icons/beast-skill-spell-critical-totem-v2.webp"},"beast.regeneration":{"name":"自愈","icon":"/assets/icons/beast-skill-regeneration-totem-v2.webp"},"beast.advanced-regeneration":{"name":"高级自愈","icon":"/assets/icons/beast-skill-regeneration-totem-v2.webp"},"beast.meditation":{"name":"回灵","icon":"/assets/icons/beast-skill-meditation-totem-v2.webp"},"beast.advanced-meditation":{"name":"高级回灵","icon":"/assets/icons/beast-skill-meditation-totem-v2.webp"},"beast.agility":{"name":"迅捷","icon":"/assets/icons/beast-skill-agility-totem-v2.webp"},"beast.advanced-agility":{"name":"高级迅捷","icon":"/assets/icons/beast-skill-agility-totem-v2.webp"},"beast.spell-mastery":{"name":"灵法精通","icon":"/assets/icons/beast-skill-spell-mastery-totem-v2.webp"},"beast.advanced-spell-mastery":{"name":"高级灵法精通","icon":"/assets/icons/beast-skill-spell-mastery-totem-v2.webp"},"beast.sluggish":{"name":"迟钝","icon":"/assets/icons/beast-skill-sluggish-totem-v2.webp"},"beast.thunder":{"name":"雷击"},"beast.falling-rock":{"name":"落岩"},"beast.water-attack":{"name":"水击","icon":"/assets/icons/beast-skill-water-attack-totem-v2.webp"},"beast.lifesteal":{"name":"噬血","icon":"/assets/icons/beast-skill-lifesteal-totem-v2.webp"},"beast.advanced-lifesteal":{"name":"高级噬血","icon":"/assets/icons/beast-skill-lifesteal-totem-v2.webp"},"beast.reflection":{"name":"反震","icon":"/assets/icons/beast-skill-reflection-totem-v2.webp"},"beast.advanced-reflection":{"name":"高级反震","icon":"/assets/icons/beast-skill-reflection-totem-v2.webp"},"beast.divine-revival":{"name":"涅槃重生"},"beast.advanced-divine-revival":{"name":"高级涅槃重生"},"beast.spell-reflection":{"name":"灵法反震","icon":"/assets/icons/beast-skill-spell-reflection-totem-v2.webp"},"beast.advanced-spell-reflection":{"name":"高级灵法反震","icon":"/assets/icons/beast-skill-spell-reflection-totem-v2.webp"},"beast.wisdom":{"name":"慧根","icon":"/assets/icons/beast-skill-wisdom-totem-v2.webp"},"beast.advanced-wisdom":{"name":"高级慧根","icon":"/assets/icons/beast-skill-wisdom-totem-v2.webp"},"beast.sneak-attack":{"name":"偷袭","icon":"/assets/icons/beast-skill-sneak-attack-totem-v2.webp"},"beast.advanced-sneak-attack":{"name":"高级偷袭","icon":"/assets/icons/beast-skill-sneak-attack-totem-v2.webp"},"beast.spell-resistance":{"name":"御法","icon":"/assets/icons/beast-skill-spell-resistance-totem-v2.webp"},"beast.advanced-spell-resistance":{"name":"高级御法","icon":"/assets/icons/beast-skill-spell-resistance-totem-v2.webp"},"beast.parry":{"name":"招架","icon":"/assets/icons/beast-skill-parry-totem-v2.webp"},"beast.advanced-parry":{"name":"高级招架","icon":"/assets/icons/beast-skill-parry-totem-v2.webp"},"beast.defense":{"name":"铁骨","icon":"/assets/icons/beast-skill-defense-totem-v2.webp"},"beast.advanced-defense":{"name":"高级铁骨","icon":"/assets/icons/beast-skill-defense-totem-v2.webp"},"beast.strength":{"name":"蛮力"},"beast.advanced-strength":{"name":"高级蛮力"},"beast.thunderstorm":{"name":"九霄神雷"},"beast.mountain-crush":{"name":"山崩地裂"},"beast.flood":{"name":"翻江倒海"},"beast.wildfire":{"name":"红莲业火","icon":"/assets/icons/beast-skill-wildfire-totem-v2.webp"},"beast.spell-combo":{"name":"灵法连击","icon":"/assets/icons/beast-skill-spell-combo-totem-v2.webp"},"beast.advanced-spell-combo":{"name":"高级灵法连击","icon":"/assets/icons/beast-skill-spell-combo-totem-v2.webp"},"beast.spell-fluctuation":{"name":"法威无常","icon":"/assets/icons/beast-skill-spell-fluctuation-totem-v2.webp"},"beast.advanced-spell-fluctuation":{"name":"高级法威无常","icon":"/assets/icons/beast-skill-spell-fluctuation-totem-v2.webp"},"beast.stealth":{"name":"隐身"},"beast.advanced-stealth":{"name":"高级隐身"},"beast.perception":{"name":"灵觉"},"beast.advanced-perception":{"name":"高级灵觉"},"beast.poison":{"name":"毒性"},"beast.advanced-poison":{"name":"高级毒性"},"beast.miracle":{"name":"解厄","icon":"/assets/icons/beast-skill-miracle-totem-v2.webp"},"beast.advanced-miracle":{"name":"高级避厄","icon":"/assets/icons/beast-skill-miracle-totem-v2.webp"},"beast.concentration":{"name":"定神","icon":"/assets/icons/beast-skill-concentration-totem-v2.webp"},"beast.advanced-concentration":{"name":"高级定神","icon":"/assets/icons/beast-skill-concentration-totem-v2.webp"},"beast.eternity":{"name":"灵效绵长","icon":"/assets/icons/beast-skill-eternity-totem-v2.webp"},"beast.advanced-eternity":{"name":"高级灵效绵长","icon":"/assets/icons/beast-skill-eternity-totem-v2.webp"},"beast.ghost":{"name":"灵魂体","icon":"/assets/icons/beast-skill-ghost-totem-v2.webp"},"beast.advanced-ghost":{"name":"高级灵魂体","icon":"/assets/icons/beast-skill-ghost-totem-v2.webp"},"beast.exorcism":{"name":"镇魂","icon":"/assets/icons/beast-skill-exorcism-totem-v2.webp"},"beast.advanced-exorcism":{"name":"高级镇魂","icon":"/assets/icons/beast-skill-exorcism-totem-v2.webp"},"beast.denial":{"name":"绝灵","icon":"/assets/icons/beast-skill-denial-totem-v2.webp"},"beast.advanced-denial":{"name":"高级绝灵","icon":"/assets/icons/beast-skill-denial-totem-v2.webp"},"beast.all-seeing":{"name":"观照万象","icon":"/assets/icons/beast-skill-all-seeing-totem-v2.webp"},"beast.mountain-breaker":{"name":"摧山","icon":"/assets/icons/beast-skill-mountain-breaker-totem-v2.webp"},"beast.karmic-retribution":{"name":"善恶有报","icon":"/assets/icons/beast-skill-karmic-retribution-totem-v2.webp"},"beast.radiant-barrier":{"name":"凝光炼彩","icon":"/assets/icons/beast-skill-radiant-barrier-totem-v2.webp"},"beast.auspicious-vitality":{"name":"瑞气盈身","icon":"/assets/icons/beast-skill-auspicious-vitality-totem-v2.webp"},"beast.bloodthirsty-pursuit":{"name":"嗜血追击","icon":"/assets/icons/beast-skill-bloodthirsty-pursuit-totem-v2.webp"},"beast.surprise-spell":{"name":"出奇制胜","icon":"/assets/icons/beast-skill-surprise-spell-totem-v2.webp"},"beast.innate-wisdom":{"name":"灵慧天成","icon":"/assets/icons/beast-skill-innate-wisdom-totem-v2.webp"},"beast.overwhelming-might":{"name":"凶威滔天","icon":"/assets/icons/beast-skill-overwhelming-might-totem-v2.webp"},"beast.spirit-guard":{"name":"灵罡护体","icon":"/assets/icons/beast-skill-spirit-guard-totem-v2.webp"},"beast.wind-strike":{"name":"凌风掠影","icon":"/assets/icons/beast-skill-wind-strike-totem-v2.webp"},"beast.barrier-breaker":{"name":"壁垒击破","icon":"/assets/icons/beast-skill-barrier-breaker-totem-v2.webp"},"beast.mind-shatter":{"name":"摧心裂魄","icon":"/assets/icons/beast-skill-mind-shatter-totem-v2.webp"},"beast.unanticipated":{"name":"出其不意","icon":"/assets/icons/beast-skill-unanticipated-totem-v2.webp"},"beast.flight":{"name":"飞行"},"beast.advanced-flight":{"name":"高级飞行"},"beast.fortune":{"name":"幸运"},"beast.advanced-fortune":{"name":"高级幸运"},"beast.coordination":{"name":"号令"},"beast.advanced-coordination":{"name":"高级号令"},"beast.sweeping-strike":{"name":"横扫四方","icon":"/assets/icons/beast-skill-sweeping-strike-totem-v1.webp"},"beast.spirit-surge":{"name":"灵息激发","icon":"/assets/icons/beast-skill-spirit-surge-totem-v1.webp"},"beast.spirit-conversion":{"name":"宝相庄严","icon":"/assets/icons/beast-skill-spirit-conversion-totem-v1.webp"},"beast.wind-pursuit":{"name":"风起龙游","icon":"/assets/icons/beast-skill-wind-pursuit-totem-v1.webp"},"beast.golden-strike":{"name":"招财进宝","icon":"/assets/icons/beast-skill-golden-strike-totem-v1.webp"},"beast.eightfold-flame":{"name":"十日横空","icon":"/assets/icons/beast-skill-eightfold-flame-totem-v1.webp"}},"background":"data:image/webp;base64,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"};
+  const types = {
+    肉宠: '瑞气盈身 凝光炼彩 高级涅槃重生 高级避厄 高级幸运',
+    法宠: '高级灵法连击 高级灵法会心 高级灵法精通 灵慧天成 出奇制胜',
+    物理宠: '高级连击 高级必杀 高级偷袭 凶威滔天 嗜血追击',
+    速宠: '高级迅捷 高级隐身 高级避厄 高级涅槃重生 凌风掠影',
+  };
+  const title = (id) => skills[id]?.name || id;
+  function plan(parents, child) {
+    const breed = species[child.speciesId];
+    if (!breed || !Array.isArray(child.skills)) return;
+    const got = new Set(child.skills),
+      core = breed.core.filter((id) => got.has(id));
+    const candidates = [...new Set(parents.flatMap((p) => p.skills))]
+      .sort()
+      .filter((id) => !core.includes(id));
+    if (
+      child.skills.some((id) => !core.includes(id) && !candidates.includes(id))
+    )
+      return;
+    const role = breed.role,
+      top = new Set(types[role].split(' '));
+    if (breed.name === '谛听') top.add('观照万象');
+    if (breed.name === '金乌') top.add('十日横空');
+    const count = [...got].filter((id) => top.has(title(id))).length;
+    const rank = ['C', 'B', 'A', 'S', 'SS', 'SSS'][Math.min(count, 5)];
+    let time = 2560;
+    const cards = candidates.map((id, index) => {
+      const win = got.has(id),
+        rare = win && top.has(title(id)),
+        duration = rare ? 665 : 246;
+      if (index && index % 14 === 0) time += 1080;
+      const start = time;
+      time += duration + (rare ? 252 : 40);
+      return { id, win, rare, duration, start };
+    });
+    return {
+      parents,
+      child,
+      breed,
+      role,
+      rank,
+      count,
+      cards,
+      core,
+      finish: time,
+      end: time + 2100,
+    };
+  }
+  const clamp = (x) => Math.max(0, Math.min(x, 1)),
+    ease = (x) => 1 - (1 - clamp(x)) ** 3,
+    TAU = 2 * Math.PI;
+  function renderer(canvas, model) {
+    const { parents, child, breed, role, rank, count, cards, core, finish } =
+      model;
+    const g = canvas.getContext('2d'),
+      images = new Map();
+    function load(src) {
+      if (!src || images.has(src)) return;
+      const img = new Image();
+      img.src = src;
+      images.set(src, img);
+    }
+    load(background);
+    for (const p of [...parents, child]) load(species[p.speciesId]?.icon);
+    for (const c of cards) load(skills[c.id]?.icon);
+    function icon(src, x, y, size, fallback) {
+      const img = images.get(src);
+      if (img?.naturalWidth)
+        g.drawImage(img, x - size / 2, y - size / 2, size, size);
+      else text(fallback, x, y, Math.min(52, size * 0.55), '#91602a');
+    }
+    function text(s, x, y, size, color = '#243e3b', max = 940) {
+      g.fillStyle = color;
+      g.font = 'bold ' + size + 'px STKaiti,KaiTi,"Songti SC",serif';
+      g.fillText(s, x, y, max);
+    }
+    function box(x, y, w, h, r, fill, edge) {
+      g.beginPath();
+      g.roundRect(x, y, w, h, r);
+      if (fill) {
+        g.fillStyle = fill;
+        g.fill();
+      }
+      if (edge) {
+        g.lineWidth = 2;
+        g.strokeStyle = edge;
+        g.stroke();
+      }
+    }
+    function shine(x, y, r, color) {
+      let v = g.createRadialGradient(x, y, 0, x, y, r);
+      v.addColorStop(0, '#fffee2');
+      v.addColorStop(0.36, color);
+      v.addColorStop(1, color + '00');
+      g.fillStyle = v;
+      g.fillRect(x - r, y - r, r * 2, r * 2);
+    }
+    function orbit(x, y, r, angle, color) {
+      g.save();
+      g.translate(x, y);
+      g.rotate(angle);
+      g.strokeStyle = color;
+      g.lineWidth = 2;
+      for (let i = 0; i < 8; i++) {
+        g.rotate(TAU / 8);
+        g.beginPath();
+        g.arc(0, 0, r, 0, 0.72);
+        g.stroke();
+        g.fillStyle = color;
+        g.fillRect(r - 3, -3, 6, 6);
+      }
+      g.restore();
+    }
+    function tile(card, i, x, y, t, deal) {
+      const u = ease((t - deal - i * 25) / 405);
+      if (!u) return;
+      const flip = clamp((t - card.start) / card.duration),
+        front = flip >= 0.5;
+      const hot = card.rare && front,
+        flash = hot ? clamp(1 - (flip - 0.5) * 2) : 0;
+      g.save();
+      g.translate(
+        500 + (x - 500) * u,
+        163 + (y - 163) * u - 48 * Math.sin(u * Math.PI),
+      );
+      g.rotate((1 - u) * (i % 2 ? 1 : -1) * TAU);
+      const scale = u * (1 + 0.17 * Math.sin(flip * Math.PI));
+      if (flash) shine(0, 0, 140 * flash + 35, '#ffc047');
+      g.scale(
+        Math.max(0.015, Math.abs(Math.cos(Math.PI * flip))) * scale,
+        scale,
+      );
+      box(
+        -60,
+        -65,
+        120,
+        130,
+        9,
+        !front ? '#193d40' : hot ? '#ffedb9' : card.win ? '#f9f5df' : '#dedbd0',
+        hot ? '#c57711' : front && !card.win ? '#a5a094' : '#aa8951',
+      );
+      box(
+        -55,
+        -60,
+        110,
+        120,
+        6,
+        null,
+        !front ? '#ae925f' : hot ? '#e8ad3b' : card.win ? '#67988a' : '#c2bfb5',
+      );
+      if (!front) {
+        orbit(0, 0, 35, 0.4, '#ad9565');
+        text('灵', 0, 0, 32, '#fce4ac');
+        text('◆', 0, -47, 11, '#c7a869');
+        text('◆', 0, 47, 11, '#c7a869');
+      } else {
+        const label = title(card.id);
+        g.globalAlpha = card.win ? 1 : 0.47;
+        icon(skills[card.id]?.icon, 0, -27, 55, label[0]);
+        g.globalAlpha = 1;
+        text(label, 0, 13, 19, card.win ? '#302719' : '#716c62', 103);
+        text(
+          hot ? 'SSS · 继承' : card.win ? '✓ 继承' : '未继承',
+          0,
+          42,
+          18,
+          hot ? '#ae460f' : card.win ? '#187565' : '#70695f',
+        );
+      }
+      g.restore();
+    }
+    return function draw(t) {
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillStyle = '#f6f2e6';
+      g.fillRect(0, 0, 1000, 660);
+      if (images.get(background).naturalWidth)
+        g.drawImage(images.get(background), 0, 0, 1000, 660);
+      box(9, 9, 982, 642, 5, null, '#b8a271');
+      if (t < 1420) {
+        const u = clamp((t - 345) / 1075),
+          angle = u * u * TAU * 1.52,
+          rad = 263 * (1 - u ** 2);
+        text('灵  兽  合  契', 500, 70, 32);
+        for (let j = 0; j < 2; j++) {
+          const b = parents[j],
+            theta = angle + j * Math.PI,
+            x = 500 - rad * Math.cos(theta),
+            y = 310 + rad * 0.47 * Math.sin(theta);
+          const color = j ? '#b86c29' : '#307c77';
+          for (let h = 1; h < 25; h++) {
+            g.globalAlpha = (1 - h / 25) * u;
+            g.fillStyle = color;
+            g.beginPath();
+            g.arc(
+              500 - rad * Math.cos(theta - h * 0.038),
+              310 + rad * 0.47 * Math.sin(theta - h * 0.038),
+              7 - h / 4,
+              0,
+              TAU,
+            );
+            g.fill();
+          }
+          g.globalAlpha = 1;
+          orbit(x, y, 131 * (1 - u * 0.58), theta, color);
+          icon(species[b.speciesId]?.icon, x, y, 236 * (1 - u * 0.65), b.name);
+          if (u < 0.4)
+            text(
+              b.name + ' · ' + b.skills.length + ' 技能',
+              x,
+              y + 165,
+              27,
+              color,
+            );
+        }
+        shine(500, 310, 15 + u ** 4 * 315, '#ffd263');
+        return;
+      }
+      const birth = ease((t - 1420) / 525),
+        cy = 310 - 169 * birth;
+      shine(500, cy, 295 - 173 * birth, '#f6c66a');
+      orbit(500, cy, 105 * birth, t / 1900, '#ae8544');
+      icon(
+        breed.icon,
+        500,
+        cy,
+        (206 + 58 * Math.sin(birth * Math.PI)) * birth,
+        child.name,
+      );
+      if (t < 1800) return;
+      text(child.name + ' · ' + role, 500, 269, 28);
+      if (core.length)
+        text(
+          '先天  ' + core.map(title).join(' · '),
+          500,
+          305,
+          21,
+          '#8f4f20',
+          680,
+        );
+      let page = 0;
+      for (let j = 14; j < cards.length; j += 14)
+        if (t >= cards[j].start - 820) page = j;
+      const visible = cards.slice(page, page + 14),
+        deal = page ? cards[page].start - 820 : 1770;
+      const seen = cards.filter((c) => t >= c.start + c.duration / 2),
+        hits = seen.filter((c) => c.win).length;
+      text('已揭  ' + seen.length + ' / ' + cards.length, 170, 276, 21);
+      text('继承  ' + hits + ' 项', 835, 276, 21);
+      visible.forEach((c, i) => {
+        const cols = Math.min(7, visible.length - Math.floor(i / 7) * 7);
+        tile(
+          c,
+          i,
+          500 + ((i % 7) - (cols - 1) / 2) * 135,
+          (visible.length > 7 ? 403 : 476) + Math.floor(i / 7) * 146,
+          t,
+          deal,
+        );
+      });
+      const active = seen.at(-1);
+      if (t >= finish) {
+        const s = ease((t - finish) / 360);
+        g.save();
+        g.translate(790, 139);
+        g.scale(s, s);
+        g.rotate(-0.09);
+        box(-71, -65, 142, 130, 11, '#963928', '#bd8243');
+        box(-65, -59, 130, 118, 8, null, '#f7ddac');
+        text('品  评', 0, -33, 18, '#fff0c8');
+        text(rank, 0, 13, 54, '#fff3cb');
+        g.restore();
+        text('共 ' + child.skills.length + ' 技能', 215, 123, 27);
+        text('SSS 技能 × ' + count, 215, 165, 22, '#99521b');
+        text('合契已成', 500, 631, 22, '#974222');
+      } else if (active) {
+        const a = t - active.start - active.duration / 2;
+        if (active.rare && a < 560) {
+          g.save();
+          g.globalAlpha = clamp(1 - a / 560);
+          shine(500, 147, 201, '#ffbd38');
+          orbit(500, 145, 119 + a * 0.16, t / 200, '#e19c28');
+          g.restore();
+        }
+        text(
+          title(active.id) +
+            '  ·  ' +
+            (active.rare ? 'SSS 继承' : active.win ? '继承' : '未继承'),
+          500,
+          631,
+          22,
+          active.rare ? '#b64811' : '#294842',
+        );
+      }
+    };
+  }
+  const key = Symbol.for('daoyou.fusion.ceremony');
+if (window[key]) return;
+const original = window.fetch;
+function readParent(side, id) {
+  const panel = document.querySelector(
+    'section[aria-label="' + side + '侧灵兽"]',
+  );
+  if (!panel) return;
+  const key = Object.keys(panel).find((k) => k.startsWith('__reactFiber$'));
+  for (let fiber = panel[key]; fiber; fiber = fiber.return) {
+    for (const node of [fiber, fiber.alternate]) {
+      const pet = node?.memoizedProps?.beast;
+      if (pet?.id === id && Array.isArray(pet.skills)) return pet;
+    }
+  }
+}
+function show(model) {
+  const host = document.createElement('dialog'),
+    canvas = document.createElement('canvas');
+  canvas.width = 1000;
+  canvas.height = 660;
+  canvas.style.cssText = 'display:block;width:100%;height:auto';
+  host.style.cssText =
+    'position:fixed;inset:0;margin:auto;padding:0;width:min(97vw,920px,144vh);max-width:none;max-height:none;border:1px solid #a98647;border-radius:6px;box-shadow:0 0 0 100vmax #141e1dc9;cursor:pointer';
+  host.setAttribute('aria-label', '灵兽融合，点击跳过');
+  host.append(canvas);
+  const draw = renderer(canvas, model),
+    url = location.href;
+  return new Promise((resolve) => {
+    let raf,
+      last = -100,
+      done = false;
+    function stop() {
+      if (done) return;
+      done = true;
+      cancelAnimationFrame(raf);
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', stop);
+      window.removeEventListener('pagehide', stop);
+      host.remove();
+      resolve();
+    }
+    const start = performance.now(),
+      timer = setTimeout(stop, model.end + 450);
+    function tick(now) {
+      const time = now - start;
+      if (time >= model.end || url !== location.href || !host.isConnected)
+        return stop();
+      try {
+        if (time - last >= 31) {
+          draw(time);
+          last = time;
+        }
+        raf = requestAnimationFrame(tick);
+      } catch {
+        stop();
+      }
+    }
+    try {
+      host.onclick = host.oncancel = stop;
+      document.addEventListener('visibilitychange', stop);
+      window.addEventListener('pagehide', stop);
+      document.body.append(host);
+      host.showModal();
+      raf = requestAnimationFrame(tick);
+    } catch {
+      stop();
+    }
+  });
+}
+window.fetch = function (input, init) {
+  const request = original.apply(this, arguments);
+  if (init?.method !== 'POST' || typeof init.body !== 'string') return request;
+  try {
+    if (
+      new URL(input?.url ?? input, location.href).pathname !==
+        '/api/combat-v6/beasts/fuse' ||
+      document.hidden ||
+      matchMedia('(prefers-reduced-motion: reduce)').matches
+    )
+      return request;
+    const { parents } = JSON.parse(init.body);
+    const pair = parents.map(({ beastId }, i) =>
+      readParent(i ? '右' : '左', beastId),
+    );
+    if (pair.length !== 2 || !pair.every(Boolean)) return request;
+    const url = location.href;
+    return request.then(async (response) => {
+      if (!response.ok) return response;
+      try {
+        const body = await response.clone().json();
+        const model =
+          body.success && body.data?.result && plan(pair, body.data.result);
+        if (model && location.href === url && !document.hidden)
+          await show(model);
+      } catch (error) {
+        console.warn('[斗法光影] 跳过融合动画', error);
+      }
+      return response;
+    });
+  } catch {
+    return request;
+  }
+};
+window[key] = true;
 ;
 })();

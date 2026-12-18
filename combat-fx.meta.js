@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         万界道友 · 斗法光影
 // @namespace    daoyou.usagi.combat
-// @version      6.3.1
-// @description  斗法光影与水墨锻造，挥锤迸词、滚动定格、附灵与器蕴器诀光效。
+// @version      6.4.0
+// @description  斗法光影、水墨锻造与灵兽融合，逐牌揭晓继承技能。
 // @match        https://play.idaoyou.cn/*
 // @match        http://localhost:5173/*
 // @match        http://127.0.0.1:5173/*
