@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         万界道友 · 斗法光影
 // @namespace    daoyou.usagi.combat
-// @version      6.3.0
+// @version      6.3.1
 // @description  斗法光影与水墨锻造，挥锤迸词、滚动定格、附灵与器蕴器诀光效。
 // @match        https://play.idaoyou.cn/*
 // @match        http://localhost:5173/*
@@ -5224,7 +5224,7 @@
   function hammer(g, lift) {
     g.save();
     g.translate(775, 237);
-    g.rotate(-0.07 + lift * 0.32);
+    g.rotate(-0.07 + lift * 0.24);
     const poly = (pts, fill, stroke = '#281e19') => {
       g.beginPath();
       for (const [x, y] of pts) g.lineTo(x, y);
@@ -5372,10 +5372,8 @@
       words = [];
     const reels = lines.map((text, i) => ({
       text,
-      stop: 2110 + (430 * i) / Math.max(1, lines.length - 1),
-      a: rand(),
-      b: rand(),
-      step: 0,
+      stop: 2000 + (700 * i) / Math.max(1, lines.length - 1),
+      strip: Array.from({ length: 32 }, rand),
     }));
     return new Promise((resolve) => {
       let raf,
@@ -5453,7 +5451,7 @@
             g.rotate(Math.PI / 14);
             const c = tier === 4 ? spectrum[i % 7] : light;
             const length =
-              (i % 2 ? 149 : 245) *
+              (i % 2 ? 231 : 376) *
               (0.45 + 0.55 * charge) *
               (tier === 1 ? 0.75 : 1);
             const ramp = g.createLinearGradient(0, 0, length, 0);
@@ -5468,20 +5466,20 @@
           }
           g.restore();
           glow(
-            (tier === 1 ? 148 : 218) * charge,
+            (tier === 1 ? 202 : 286) * charge,
             light,
             bloom * (tier === 2 ? 0.96 : 0.76),
           );
           g.save();
           g.translate(480, 302);
-          g.scale(1, 0.42);
+          g.scale(1, 0.47);
           g.rotate(t / 1100);
           for (let j = 0; j < (tier === 2 || tier === 4 ? 2 : 1); j++)
             for (let i = 0; i < 7; i++) {
               g.beginPath();
-              g.arc(0, 0, (142 + j * 55) * charge, i * 0.898, i * 0.898 + 0.86);
+              g.arc(0, 0, (213 + j * 81) * charge, i * 0.898, i * 0.898 + 0.86);
               g.strokeStyle = tier === 4 ? spectrum[i] : light;
-              g.lineWidth = 4;
+              g.lineWidth = 5;
               g.globalAlpha = bloom;
               g.stroke();
             }
@@ -5515,37 +5513,104 @@
           g.fillText(w.label, x, y);
         }
         g.globalAlpha = 1;
-        let width = Math.min(790, Math.max(320, lines.length * 182)),
+        const width = Math.min(876, Math.max(286, lines.length * 198)),
           slot = width / lines.length;
         g.save();
-        g.translate(480, 57);
-        g.fillStyle = '#211d19ed';
-        g.fillRect(-width / 2, -31, width, 62);
-        g.strokeStyle = '#be985e';
-        g.strokeRect(-width / 2 + 3, -28, width - 6, 56);
+        g.translate(480, 62);
+        // Lacquer frame, individual ivory drums and a single central payline.
+        g.fillStyle = '#35211b';
         g.beginPath();
-        g.rect(-width / 2, -24, width, 48);
-        g.clip();
+        g.roundRect(-width / 2 - 16, -55, width + 32, 110, 12);
+        g.fill();
+        g.strokeStyle = '#d29949';
+        g.lineWidth = 3;
+        g.stroke();
+        g.strokeStyle = '#ffe2a0';
+        g.lineWidth = 1;
+        g.strokeRect(-width / 2 - 6, -48, width + 12, 96);
+        const drum = g.createLinearGradient(0, -43, 0, 43);
+        [
+          '#69472c',
+          '#c5a16c',
+          '#f8e8c1',
+          '#fff7e1',
+          '#f9e5b9',
+          '#c8a574',
+          '#66452d',
+        ].forEach((c, i) => drum.addColorStop(i / 6, c));
         reels.forEach((r, i) => {
           const x = (i + 0.5) * slot - width / 2,
-            remaining = Math.max(0, r.stop - t);
-          const offset = Math.pow(remaining / 160, 1.32),
-            step = Math.ceil(offset);
-          if (step !== r.step) {
-            r.step = step;
-            r.a = r.b;
-            r.b = rand();
+            age = t - r.stop;
+          const remaining = Math.max(0, -age);
+          // Constant-speed spin, quadratic braking, then one damped detent.
+          const speed = 1 / (78 + 5 * (i % 4));
+          const phase =
+            remaining > 680
+              ? (remaining - 340) * speed
+              : (remaining * remaining * speed) / 1360;
+          const recoil =
+            age >= 0 && age < 195
+              ? Math.sin((age / 195) * Math.PI * 2) * 0.22 * (1 - age / 195)
+              : 0;
+          const nearest = Math.round(phase);
+          g.save();
+          g.translate(x, 0);
+          g.beginPath();
+          g.roundRect(-slot / 2 + 4, -43, slot - 8, 86, 4);
+          g.clip();
+          g.fillStyle = drum;
+          g.fillRect(-slot / 2, -43, slot, 86);
+          if (age >= 0) {
+            g.fillStyle = age < 135 ? '#fff3a5' : '#ffdfa788';
+            g.fillRect(-slot / 2, -19, slot, 38);
           }
-          g.font = 'bold 27px STKaiti,KaiTi,serif';
-          g.fillStyle = remaining ? '#e4c696' : '#fff0ba';
-          const y = (step - offset) * 54;
-          if (step) g.fillText(r.a, x, y + 9, slot - 12);
-          g.fillText(step <= 1 ? r.text : r.b, x, step ? y - 45 : 9, slot - 12);
+          for (let k = nearest - 2; k <= nearest + 2; k++) {
+            const y = (k - phase + recoil) * 40;
+            if (Math.abs(y) > 56) continue;
+            if (age >= 0 && k !== 0) continue;
+            const center = 1 - clamp(Math.abs(y) / 53);
+            g.save();
+            g.translate(0, y);
+            g.scale(1, 0.5 + 0.5 * center);
+            g.globalAlpha = 0.19 + 0.81 * center;
+            g.fillStyle = age >= 0 ? '#842915' : '#312318';
+            g.font = 'bold 27px STKaiti,KaiTi,serif';
+            g.fillText(
+              k === 0 ? r.text : r.strip[(k + r.strip.length) % r.strip.length],
+              0,
+              9,
+              slot - 19,
+            );
+            g.restore();
+          }
+          g.strokeStyle = '#9c4d2580';
+          g.lineWidth = 1;
+          for (const y of [-19, 19]) g.strokeRect(-slot / 2, y, slot, 0);
+          g.restore();
+          for (const y of [-50, 50]) {
+            g.fillStyle =
+              age >= 0 || Math.floor(t / 110 + i) % 2 ? '#ffdf79' : '#9f6a38';
+            g.beginPath();
+            g.arc(x, y, 3.5, 0, Math.PI * 2);
+            g.fill();
+          }
         });
+        for (const side of [-1, 1]) {
+          const x = side * (width / 2 + 12);
+          g.fillStyle = '#bd3b21';
+          g.beginPath();
+          g.moveTo(x, -10);
+          g.lineTo(x - side * 21, 0);
+          g.lineTo(x, 10);
+          g.closePath();
+          g.fill();
+          g.strokeStyle = '#ffda83';
+          g.stroke();
+        }
         g.restore();
         g.font = 'bold 23px STKaiti,KaiTi,serif';
         g.fillStyle = '#502e1b';
-        if (t >= 2580)
+        if (t >= 2870)
           g.fillText(
             [
               '锻造成器',
@@ -5555,7 +5620,7 @@
               '器蕴 · 器诀',
             ][tier],
             480,
-            121,
+            151,
           );
       }
       function tick(now) {
