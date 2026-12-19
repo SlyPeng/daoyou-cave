@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         万界道友 · 洞府执事
 // @namespace    daoyou.cave
-// @version      2.1.5
+// @version      2.2.0
 // @description  洞府日课、周常、满炉推演、蜃楼幻境与九境云游、闭关冲关、抓宠与仓库快筛
 // @match        https://play.idaoyou.cn/*
 // @match        https://client.daoyou.org/*
@@ -22,7 +22,7 @@
     home = () => /^\/game\/?$/.test(location.pathname);
   if (window[id]) return;
   window[id] = true;
-  document.documentElement.dataset.dyCaveVersion = '2.1.5';
+  document.documentElement.dataset.dyCaveVersion = '2.2.0';
   const uid = () => crypto.randomUUID(),
     sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     sect = '/sects/current/';
@@ -2444,10 +2444,21 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
       }
     }
   }
+  const dailyOptions = {
+    PVE方案: 'PVE 方案', 每日占卜: '每日占卜', 灵田: '灵田培育', 建设: '建设捐赠 40 万',
+    daily: '宗门日常', weekly: '宗门周常', 周俸: '周俸', 结伴讨伐: '结伴讨伐',
+    天骄榜: '天骄对战', 古魔入侵: '古魔入侵', 周榜: '查看周榜', 秘境: '蜃楼幻境',
+  };
   async function daily() {
-    const initial = await tasks();
+    if (root.dataset.owner !== actor) fail('角色已切换，请刷新配置');
+    const selected = local('dailyOptions') ?? Object.keys(dailyOptions);
+    if (!Array.isArray(selected) || !selected.length) fail('请先勾选日课');
+    const wantsSect = selected.includes('daily') || selected.includes('weekly');
+    const included = (x) => ['daily', 'weekly'].includes(x.kind) && selected.includes(x.kind);
+    const initial = wantsSect ? await tasks() : { items: [] };
     let errors = 0;
-    async function step(title, job) {
+    async function step(title, job, key = title) {
+      if (!selected.includes(key)) return;
       check();
       info.textContent = title;
       try {
@@ -2466,13 +2477,13 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
     await step('灵田', field);
     await step('建设', donate);
     for (const task of initial.items
-      .filter((x) => x.kind === 'daily' || x.kind === 'weekly')
+      .filter(included)
       .sort(
         (a, b) =>
           Number(a.definitionId === 'weekly_diligence') -
           Number(b.definitionId === 'weekly_diligence'),
       ))
-      await step(task.presentation.title, () => sectTask(task));
+      await step(task.presentation.title, () => sectTask(task), task.kind);
     await step('周俸', async () => {
       const status = () => req(sect + 'stipend');
       if (!(await status()).claimed)
@@ -2490,9 +2501,9 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
     });
     await step('周榜', rankings);
     await step('秘境', tower);
-    const pending = (await tasks()).items.filter(
-      (x) => ['weekly', 'daily'].includes(x.kind) && x.state !== 'claimed',
-    );
+    const pending = wantsSect ? (await tasks()).items.filter(
+      (x) => included(x) && x.state !== 'claimed',
+    ) : [];
     log(
       '本轮结束 · 宗门待办 ' +
         pending.length +
@@ -3514,7 +3525,13 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
       ['SAT_DJ_13', '昆吾山·灵液暗河'],
     ],
   };
-  async function roam(node) {
+  function canRoam(r, owner, node) {
+    const watch = local('qiMonitor', undefined, owner);
+    const realm = r.resources.profile.data.cultivator.realm;
+    return r.cultivatorId === owner && watch?.enabled === true && watch.node === node &&
+      maps[realm]?.some(([key]) => key === node) && r.resources.currency.data.qi > 200;
+  }
+  async function roam(node, automatic = false) {
     const setStatus = (text) => {
       info.textContent = text;
     };
@@ -3791,6 +3808,9 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
 
     async function getState() {
       const json = await api('/api/dungeon/state', { method: 'GET' });
+      if (automatic && (!Object.hasOwn(json.data ?? {}, 'state') ||
+        (json.data.state !== null && typeof json.data.state !== 'object')))
+        fail('云游状态不明，监控已暂停');
       if (json.state && typeof json.state === 'object') return json.state;
       const maybe = json.data && json.data.state;
       if (maybe && typeof maybe === 'object') return maybe;
@@ -4792,12 +4812,17 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
       current.mysteryView?.result
     ) {
       if (!node) fail('暂无进行中的云游');
-      if ((await profile()).resources.currency.data.qi < 50) fail('灵气不足50');
+      const r = await profile();
+      if (automatic && (!canRoam(r, actor, node) || verificationDialog())) return;
+      if (r.resources.currency.data.qi < 50) fail('灵气不足50');
       const response = await api('/api/dungeon/start', {
         body: { mapNodeId: node, mode: 'mystery' },
       });
       current = stateFromResponse(response) || (await getState());
       if (!current) fail('开局待核对，请先续局');
+    } else if (automatic) {
+      log('已有云游，监控跳过本次');
+      return;
     }
     const end = await processStateLoop(current);
     const result = end?.mysteryView?.result;
@@ -5013,7 +5038,7 @@ article[data-dy-scenery]{
   & a[href="/game/tower"]{--place:url(/assets/icons/map-landmark.webp)}
   & a[href="/game/hunt-team"]{--place:url(/assets/icons/beast-nether-tiger.webp)}
   & #dy-cave-steward .bar > button,& #dy-cave-steward [data-brew] > button{border:1px solid var(--rule);border-radius:4px;background:linear-gradient(165deg,#ae915111,#ae915122);font-weight:600}
-  & #dy-cave-steward .bar > [data-all]{background:#286359;color:#fff8dd;border-color:#285448}
+  & #dy-cave-steward [data-plan]{background:#286359;color:#fff8dd;border-color:#285448}
   & #dy-cave-steward .bar > button:hover,& #dy-cave-steward [data-brew]>button:hover{box-shadow:inset 0 0 0 1px #b08950}
   & [data-guide="cave.out"]{display:grid;grid-template-columns:repeat(auto-fit,minmax(80px,1fr));gap:5px;margin:0;padding:0;border:none}
   & [data-guide="cave.out"] li,& [data-guide="cave.out"] li>span:last-child{display:contents}
@@ -5090,7 +5115,7 @@ article[data-dy-scenery]{
 #dy-ledger [data-ranks] b{font-weight:700;color:#a36a21;font-size:16px}
 #dy-ledger [data-missing] b{color:inherit}
 article[data-dy-scenery] #dy-cave-steward .bar{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
-article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew]),article[data-dy-scenery] #dy-cave-steward [data-brew]>button{height:42px;line-height:1.2;font-size:15px;width:100%;min-width:0}
+article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew],[data-plan]),article[data-dy-scenery] #dy-cave-steward [data-brew]>button{height:42px;line-height:1.2;font-size:15px;width:100%;min-width:0}
 @media(min-width:900px){
   main>div:has(> article[data-dy-scenery]){max-width:1240px;padding-inline:clamp(36px,5vw,74px)}
   article[data-dy-scenery]{
@@ -5122,7 +5147,7 @@ article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew]),article[d
     & section:has(> [data-guide="cave.inside"]){order:-5}
     & #dy-cave-steward{order:-4}
     & #dy-cave-steward .bar{grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
-    & #dy-cave-steward .bar>:is(button,[data-brew]),& #dy-cave-steward [data-brew]>button{font-size:13px;height:44px;line-height:1.2}
+    & #dy-cave-steward .bar>:is(button,[data-brew],[data-plan]),& #dy-cave-steward [data-brew]>button{font-size:13px;height:44px;line-height:1.2}
     & #dy-cave-steward [data-menu]:not([data-actions]){top:calc(100% - 44px);max-height:38dvh}
     & #dy-ledger{order:-3;padding:0 5px 5px;border:none}
     & #dy-ledger [data-ranks]{grid-template-columns:repeat(4,minmax(0,1fr))}
@@ -5160,6 +5185,14 @@ article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew]),article[d
 #dy-cave-steward button:disabled{opacity:.5;cursor:default}
 #dy-cave-steward[data-busy="0"] [data-stop],#dy-cave-steward [hidden]{display:none}
 #dy-cave-steward[data-busy="1"] .bar button:not([data-stop]){opacity:.45;pointer-events:none}
+#dy-cave-steward [data-plan]{display:flex;align-items:center;border-radius:4px}
+#dy-cave-steward [data-plan]>button{font-size:13px;color:inherit;text-decoration:none;line-height:1.2;height:100%}
+#dy-cave-steward [data-all]{flex:1}
+#dy-cave-steward [data-config]{width:24px;border-left:1px solid #fff4}
+#dy-cave-steward [data-options]:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(124px,1fr));gap:4px;color:var(--color-ink-primary,#423629);font-size:14px}
+#dy-cave-steward [data-options] label,#dy-cave-steward [data-monitor] label{display:flex;gap:6px;align-items:center;cursor:pointer}
+#dy-cave-steward [data-monitor]{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:14px}
+#dy-cave-steward [data-monitor] select{max-width:100%;background:var(--color-paper);color:inherit}
 #dy-cave-steward [data-stop]{color:var(--color-crimson)}
 `;
   // 页面内复用丹册；材料仅用于菜单提示，开炉时另读最新库存。
@@ -6633,10 +6666,116 @@ article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew]),article[d
     paint(localStorage.getItem(key) !== '0');
   }
 
+  let monitorTimer;
+  function wirePlan(panel) {
+    clearInterval(monitorTimer);
+    const find = (sel) => panel.querySelector(sel);
+    const holder = find('[data-plan]'), popup = find('[data-options]');
+    const toggle = find('[data-config]'), start = find('[data-all]');
+    let leave;
+    function show(open) {
+      clearTimeout(leave);
+      if (open && busy) return;
+      if (open) panel.querySelectorAll('[data-menu]').forEach((el) => el.hidden = true);
+      popup.hidden = !open;
+      toggle.setAttribute('aria-expanded', String(open));
+    }
+    holder.onpointerenter = (e) => {
+      if (e.pointerType !== 'touch' && find('[data-actions]')?.hidden !== false) show(true);
+    };
+    holder.onmouseleave = () => { leave = setTimeout(() => show(false), 260); };
+    holder.onkeydown = (e) => { if (e.key === 'Escape') show(false); };
+    holder.onfocusout = (e) => { if (!holder.contains(e.relatedTarget)) show(false); };
+    toggle.onclick = () => show(popup.hidden);
+    popup.textContent = '读取角色…';
+    start.onclick = () => { show(false); run(daily); };
+    async function init() {
+      if (!busy) stop = false;
+      const r = await profile();
+      if (!panel.isConnected || panel !== root) return;
+      const owner = r.cultivatorId;
+      if (!owner) fail('角色信息未就绪');
+      panel.dataset.owner = owner;
+      const saved = local('dailyOptions', undefined, owner) ?? Object.keys(dailyOptions);
+      if (!Array.isArray(saved)) fail('日课设置异常');
+      popup.replaceChildren();
+      for (const [key, title] of Object.entries(dailyOptions)) {
+        const label = document.createElement('label');
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.checked = saved.includes(key);
+        box.value = key;
+        label.append(box, title);
+        popup.append(label);
+      }
+      popup.onchange = () => {
+        const keys = [...popup.querySelectorAll('input:checked')].map((x) => x.value);
+        local('dailyOptions', keys, owner);
+        start.disabled = !keys.length;
+      };
+      start.disabled = !saved.length;
+      const realm = r.resources.profile.data.cultivator.realm;
+      const cloud = find('[data-cloud]');
+      const settings = document.createElement('div');
+      settings.dataset.monitor = '';
+      settings.innerHTML = '<label><input type="checkbox">灵气 &gt; 200 自动云游</label><select aria-label="监控副本"><option value="">选择副本</option></select>';
+      const box = settings.querySelector('input'), select = settings.querySelector('select');
+      for (const [key, title] of maps[realm] || []) select.add(new Option(title, key));
+      const read = () => local('qiMonitor', undefined, owner) || {};
+      const render = () => {
+        const watch = read();
+        select.value = watch.node || '';
+        if (!select.value) select.value = '';
+        box.disabled = !select.value;
+        box.checked = !!select.value && watch.enabled === true;
+        cloud.textContent = box.checked ? '云游 · 监控中' : '云游 ▾';
+      };
+      const save = (enabled) => {
+        local('qiMonitor', { enabled, node: select.value }, owner);
+        render();
+      };
+      panel.stopWatch = () => save(false);
+      panel.watchSettings = settings;
+      let checking = false;
+      async function tick() {
+        if (checking || busy || stop || !home() || !panel.isConnected || panel !== root || verificationDialog()) return;
+        render();
+        if (!box.checked) return;
+        const node = select.value;
+        checking = true;
+        try {
+          if (!canRoam(await profile(), owner, node) || busy || panel !== root) return;
+          await run(async () => {
+            if (actor !== owner || panel !== root) fail('角色已变化');
+            try { await roam(node, true); }
+            catch (e) {
+              if (read().node === node) save(false);
+              throw e;
+            }
+          });
+        } catch (e) { log('云游监控 · ' + e.message); }
+        finally { checking = false; }
+      }
+      select.onchange = () => save(false);
+      box.onchange = () => {
+        save(box.checked);
+        if (box.checked) void tick();
+      };
+      render();
+      monitorTimer = setInterval(tick, 60000);
+      if (box.checked) void tick();
+    }
+    init().catch((e) => {
+      popup.textContent = '读取失败，点击重试 · ' + e.message;
+      popup.onclick = () => { popup.onclick = null; wirePlan(panel); };
+    });
+  }
+
   function mount() {
     if (root?.isConnected && home()) return;
     if (root?.isConnected) {
       root.parentElement?.querySelector("#dy-ledger")?.remove();
+      clearInterval(monitorTimer);
       root.remove();
     }
     if (!home() || busy) return;
@@ -6654,7 +6793,7 @@ article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew]),article[d
     root.dataset.version = document.documentElement.dataset.dyCaveVersion;
     root.dataset.busy = '0';
     root.innerHTML =
-      '<h2 class="text-ink-secondary mb-2 text-xs font-normal tracking-[0.28em]">执事</h2><div class="bar"><button data-all title="含捐赠40万、灵田培育">一键日常周常</button><span data-brew><button aria-haspopup="true" title="悬停选方，双击仅复用实炉">炼丹 ▾</button><div data-menu hidden></div></span><button data-sell title="背包和仓库 · 玄品丹单堆超过50颗 · 确认后公开寄售">一键上架</button><button data-dao>功法悟道 ▾</button><div data-menu data-books hidden></div><button data-retreat>一键闭关 ▾</button><button data-hunt>一键抓宠 ▾</button><div data-menu data-actions hidden></div><button data-tower>秘境探险 <small data-level></small></button><button data-cloud title="按本境云游，续局优先，新局50灵气">云游</button><button data-stop>停止</button></div><div data-ranks aria-live="polite"></div><details><summary aria-live="polite"></summary><ul></ul></details>';
+      '<h2 class="text-ink-secondary mb-2 text-xs font-normal tracking-[0.28em]">执事</h2><div class="bar"><span data-plan><button data-all disabled>一键日常周常</button><button data-config aria-label="日常周常选项" aria-expanded="false">▾</button><div data-menu data-options hidden></div></span><span data-brew><button aria-haspopup="true" title="悬停选方，双击仅复用实炉">炼丹 ▾</button><div data-menu hidden></div></span><button data-sell title="背包和仓库 · 玄品丹单堆超过50颗 · 确认后公开寄售">一键上架</button><button data-dao>功法悟道 ▾</button><div data-menu data-books hidden></div><button data-retreat>一键闭关 ▾</button><button data-hunt>一键抓宠 ▾</button><div data-menu data-actions hidden></div><button data-tower>秘境探险 <small data-level></small></button><button data-cloud title="按本境云游，续局优先，新局50灵气">云游</button><button data-stop>停止</button></div><div data-ranks aria-live="polite"></div><details><summary aria-live="polite"></summary><ul></ul></details>';
     const $ = (sel) => root.querySelector(sel);
     for (const [title,path] of boards) {
       const item = document.createElement('a');
@@ -6686,8 +6825,8 @@ article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew]),article[d
         }
     };
     menuAt = 0;
-    info.textContent = '日课含捐赠40万及灵田培育';
-    $('[data-all]').onclick = () => run(daily);
+    info.textContent = '悬停勾选日课 · 云游可开启灵气监控';
+    wirePlan(root);
     const merge = document.createElement('button');
     merge.type = 'button';
     merge.textContent = '一键合成阵纹';
@@ -6703,6 +6842,7 @@ article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew]),article[d
         await tower();
       });
     $('[data-stop]').onclick = () => {
+      root.stopWatch?.();
       stop = true;
       info.textContent = '正在停止，等待已提交的操作返回';
     };
@@ -6721,6 +6861,7 @@ article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew]),article[d
       try {
         const realm = (await profile()).resources.profile.data.cultivator.realm;
         choices.textContent = realm + ' · 新局 50 灵气';
+        if (root.watchSettings) choices.append(root.watchSettings);
         for (const [key, title] of [
           [null, '继续云游'],
           ...(maps[realm] || []),
@@ -7276,10 +7417,10 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
 
 (function () {
   'use strict';
-  document.documentElement.dataset.dyMarketVersion = '2.1.1.1';
+  document.documentElement.dataset.dyMarketVersion = '2.2.0';
 
   // ───────────────────────── 常量 ─────────────────────────
-  const VERSION = '2.1.1.1';
+  const VERSION = '2.2.0';
   const STOCK_CAP_OPTIONS = [0, 10, 20, 30, 60, 100];
   const STOCK_TYPES = ['herb', 'ore', 'tcdb', 'aux', 'monster'];
   function normalizeStockCap(value) {
@@ -7298,17 +7439,6 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
     { value: 'seed', label: '灵种' },
     { value: 'gongfa_manual', label: '功法典籍' },
     { value: 'skill_manual', label: '神通秘术' },
-  ];
-  /* 描述字词规则的五类可选材料（v0.6.0 起矿石加入，每类各自勾 8 品阶）；
-     灵种（seed）、功法典籍与神通秘术哪怕描述沾字也不扫，防止一开规则就乱买。 */
-  const DESC_TYPES = ['herb', 'tcdb', 'aux', 'monster', 'ore'];
-  const LEGACY_DESC_TYPES = ['herb', 'tcdb', 'aux', 'monster'];   // v0.5.x 描述规则只扫这四类，迁移用
-  /* 描述字词：用户 v0.6.0 给的 35 词清单，整表替换旧 23 词 */
-  const DESC_WORDS = [
-    '洗髓', '淬体', '骨骼', '淬炼肉身', '稳固魂魄', '淬炼神识', '温养神识', '淬炼神魂',
-    '元神', '气血', '血气', '体魄', '肉身', '生机', '回春丹', '绝佳辅材', '淬炼丹胚',
-    '稳固丹基', '疏通经脉', '产量', '调和', '抗毒', '丹毒', '化毒', '法力', '延寿',
-    '寿元', '固本培元', '修为', '修行', '功力', '突破', '瓶颈', '破境', '筑基丹',
   ];
   const LAYERS = [
     { value: 'common', label: '凡市' },
@@ -7341,14 +7471,9 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
     buyMystery: false,
     apiBase: '',             // 空 = 自动探测；可手动填如 https://api.daoyou.org
     nodeToggles: Object.fromEntries(NODES.map((n) => [n.id, true])),
-    nameRules: [],           // string[]：物品名字，完全一致才命中
-    nameRanks: [],           // string[]：指定物品名的品阶闸；空 = 不购买（v0.6.1 起，旧配置一次性继承 8 档）
-    nameStockCap: 0,         // 同名同品阶：袋+库总库存上限；0不限，整叠超量跳过
+    autoStore: true,
     typeDrafts: {},          // 保留暂时关掉的分类设置
     typeRules: [],           // { type, ranks, elementsByRank, maxPrice, stockCap }；ranks 或某档五行为空 = 不购买
-    /* 显式白名单：types={类型:[品阶…]}，words=[]；类型/品阶/字词任一为空 = 不购买。
-       maxPrice是每个材料的单价，严格低于。 */
-    descRule: { enabled: false, types: {}, words: [], maxPrice: 0, stockCap: 0 },
   };
 
   const store = (() => {
@@ -7374,18 +7499,30 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
   cfg.dryRun = false;
   cfg.onlyVisible = false;
   cfg.buyMystery = false;
+  function applyMarketDefaults(config) {
+    if (config.marketDefaultsV1) return config;
+    const defaults = {
+      herb: '玄品', monster: '玄品', tcdb: '玄品', aux: '玄品', gongfa_manual: '地品',
+    };
+    for (const [type, rank] of Object.entries(defaults)) {
+      if (config.typeRules.some((rule) => rule.type === type)) continue;
+      const draft = config.typeDrafts[type];
+      if (draft && (draft.ranks?.length || draft.maxPrice || draft.stockCap ||
+          Object.keys(draft.elementsByRank || {}).length)) continue;
+      config.typeRules.push({
+        type, ranks: [rank], elementsByRank: { [rank]: [...ELEMENTS] },
+        maxPrice: 0, stockCap: 0,
+      });
+    }
+    config.marketDefaultsV1 = true;
+    return config;
+  }
   function loadCfg() {
     try {
       const saved = store.get('cfg', null);
       if (saved) {
         const merged = { ...cloneCfg(), ...JSON.parse(saved) };
-        // 兼容旧版 nameRules: [{keyword, maxPrice}] 格式
-        merged.nameRules = (merged.nameRules || [])
-          .map((r) => (typeof r === 'string' ? r : r && r.keyword))
-          .map((s) => (typeof s === 'string' ? s.trim() : ''))
-          .filter(Boolean);
-        merged.nameRanks = Array.isArray(merged.nameRanks) ? merged.nameRanks.filter((r) => RANKS.includes(r)) : [];
-        merged.nameStockCap = normalizeStockCap(merged.nameStockCap);
+        for (const key of ['nameRules','nameRanks','nameStockCap','descRule']) delete merged[key];
         merged.typeDrafts = merged.typeDrafts && typeof merged.typeDrafts === 'object' && !Array.isArray(merged.typeDrafts) ? merged.typeDrafts : {};
         // 兼容旧版 typeRules: { type, ranks:[], elements:[] } → 迁移为按品阶存属性
         merged.typeRules = (merged.typeRules || [])
@@ -7401,30 +7538,8 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
             }
             return { type: r.type, ranks, elementsByRank, maxPrice: Math.max(0, Number(r.maxPrice) || 0), stockCap: STOCK_TYPES.includes(r.type) ? normalizeStockCap(r.stockCap) : 0 };
           });
-        const dr = merged.descRule || {};
-        // 已有 types 结构则按类过滤保留。矿石旧版不扫，迁移不预勾，交给用户显式选择。
-        const oldRanks = Array.isArray(dr.ranks) ? dr.ranks.filter((r) => RANKS.includes(r)) : [];
-        const types = {};
-        if (dr.types && typeof dr.types === 'object' && !Array.isArray(dr.types)) {
-          for (const t of DESC_TYPES) {
-            if (Array.isArray(dr.types[t])) {
-              const rs = [...new Set(dr.types[t].filter((r) => RANKS.includes(r)))];
-              if (rs.length) types[t] = rs;
-            }
-          }
-        } else if (dr.enabled || oldRanks.length || (Array.isArray(dr.words) && dr.words.length)) {
-          for (const t of LEGACY_DESC_TYPES) types[t] = oldRanks.length ? [...oldRanks] : [...RANKS];
-        }
-        merged.descRule = {
-          enabled: !!dr.enabled,
-          types,
-          words: Array.isArray(dr.words) ? [...new Set(dr.words.filter((w) => DESC_WORDS.includes(w)))] : [],
-          maxPrice: Math.max(0, Number(dr.maxPrice) || 0),
-          stockCap: normalizeStockCap(dr.stockCap),
-        };
         // 升级后购买范围与升级前逐档一致。闸只跑一次：此后用户故意清空不会被刷新回填。
         if (store.get('logicV061', false) !== true) {
-          if (merged.nameRules.length && !merged.nameRanks.length) merged.nameRanks = [...RANKS];
           const inherit = (rule) => {
             if (!rule || typeof rule !== 'object') return;
             const ranks = Array.isArray(rule.ranks) ? rule.ranks.filter((r) => RANKS.includes(r)) : [];
@@ -7443,7 +7558,7 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
         return merged;
       }
     } catch { /* 损坏则重置 */ }
-    return cloneCfg();
+    return applyMarketDefaults(cloneCfg());
   }
   function saveCfg() { store.set('cfg', JSON.stringify(cfg)); }
 
@@ -7480,17 +7595,9 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
     ? crypto.randomUUID()
     : String(Date.now()) + '-' + Math.random().toString(16).slice(2);
 
-  // 优先从页面已发生的 /api/ 资源请求里自动探测，探测不到再用官方默认值。
-  const DETECTED_BASE = (() => {
-    try {
-      const pageOrigin = location.origin;
-      for (const entry of performance.getEntriesByType('resource')) {
-        const m = /^(https?:\/\/[^/]+)\/api\//.exec(entry.name);
-        if (m && m[1] !== pageOrigin) return m[1];
-      }
-    } catch { /* ignore */ }
-    return location.hostname === 'play.idaoyou.cn' ? 'https://api.idaoyou.cn' : 'https://api.daoyou.org';
-  })();
+  // 统计站也使用 /api/ 路径，只按游戏站点选择库存与交易服务。
+  const DETECTED_BASE = location.hostname === 'play.idaoyou.cn'
+    ? 'https://api.idaoyou.cn' : 'https://api.daoyou.org';
   function apiBase() {
     return (cfg.apiBase || DETECTED_BASE).replace(/\/+$/, '');
   }
@@ -7651,63 +7758,24 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
     return counts;
   }
 
-  // ───────────────────────── 描述与规则匹配 ─────────────────────────
-  /* 货架接口在不同版本里把描述放在不同位置，全试一遍；都没有就返回空串，
-     这样描述规则只会「不命中」，不会因为字段名变了就乱买。 */
-  function descOf(item) {
-    if (!item || typeof item !== 'object') return '';
-    const cands = [
-      item.description,
-      item.desc,
-      item.instanceData && item.instanceData.description,
-      item.meta && item.meta.description,
-      item.details && item.details.description,
-      item.data && item.data.description,
-      item.props && item.props.description,
-      item.material && item.material.description,
-      item.item && item.item.description,
-      item.item && item.item.instanceData && item.item.instanceData.description,
-    ];
-    return cands.filter((s) => typeof s === 'string' && s.trim()).join(' ');
+  async function storeHerbs(alive) {
+    const bag = await fetchInventoryPages('bag', null, alive);
+    const items = bag.filter((x) => x.definitionId === 'material.v1'
+      && x.instanceData?.type === 'herb' && x.instanceData.rank === '玄品')
+      .map(({ id, revision }) => ({ id, revision }));
+    if (!items.length || !alive() || !cfg.autoStore) return;
+    await api('/api/combat-v6/inventory', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'transfer_many', items, location: 'storage' }),
+    });
+    log('已入库玄品草药 ' + items.length + ' 组');
   }
 
-  /* 返回这件货命中的字词（空数组 = 这条规则不买它）。
-     v0.6.0 显式白名单：启用 + 该类型已勾 + 该类型下此品阶已勾 + 选过字词 + 单价符合，全过才命中。
-     任一维度没选 = 不购买，不再有「不选 = 不限」。 */
-  function descWordsOf(item) {
-    const rule = cfg.descRule;
-    if (!rule || !rule.enabled || !rule.words || !rule.words.length) return [];
-    if (!item || item.isMystery) return [];   // 神秘货描述是伪装文本，不能当购买证据
-    const sel = rule.types && rule.types[item.type];
-    if (!sel || !sel.length) return [];
-    const rank = item.rank || '';
-    if (sel.indexOf(rank) < 0) return [];
-    if (rule.maxPrice > 0 && !(itemUnitPrice(item) < rule.maxPrice)) return [];
-    const hay = descOf(item);
-    if (!hay) return [];
-    return rule.words.filter((w) => hay.includes(w));
-  }
-
-  let descWarned = false;
-  function noteDescAvailability(listings) {
-    if (descWarned || !listings.length) return;
-    if (listings.some((i) => descOf(i))) { descWarned = true; return; }
-    descWarned = true;
-    log('⚠️ 该批货架数据里没有 description 字段，描述字词筛选在这批货里无法命中（不会误买）。可在控制台执行 __dyMarket.descOf(货架数组[0]) 核对字段。');
-  }
-
-  // 选择资格仍是三条独立OR；库存限制是最终安全闸，重叠时取最小已设值。
-  // v0.6.1 全局显式白名单：名字品阶 / 分类品阶 / 分类五行 / 描述类型·品阶·字词，任一没选 = 不购买。
   function matchingRules(item) {
     if (!item || !Number.isSafeInteger(item.quantity) || item.quantity < 1
       || !Number.isFinite(itemUnitPrice(item)) || (item.isMystery && !cfg.buyMystery)) return [];
     const hits = [];
-    const name = String(item.name || '').trim();
     const rank = item.rank || '';
-    const nameRanks = cfg.nameRanks || [];
-    if (cfg.nameRules.includes(name) && nameRanks.length && nameRanks.includes(rank)) {
-      hits.push({ label: '名字', cap: normalizeStockCap(cfg.nameStockCap) });
-    }
     const rule = item.type ? cfg.typeRules.find((r) => r.type === item.type) : null;
     if (rule) {
       const priceOk = !(rule.maxPrice > 0) || itemUnitPrice(item) < rule.maxPrice;
@@ -7716,7 +7784,6 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
       const eleOk = !!want.length && !!item.element && want.includes(item.element);
       if (priceOk && rankOk && eleOk) hits.push({ label: '分类', cap: STOCK_TYPES.includes(item.type) ? normalizeStockCap(rule.stockCap) : 0 });
     }
-    if (descWordsOf(item).length) hits.push({ label: '描述', cap: normalizeStockCap(cfg.descRule.stockCap) });
     return hits;
   }
   function stockCapOf(item) {
@@ -7732,27 +7799,6 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
       seen.add(key);
       return true;
     });
-  }
-
-  // 只诊断“名字确实在清单里、但三条规则都没命中”的货，避免把普通无关材料刷进日志。
-  function diagnoseNamedListings(listings) {
-    const out = [];
-    for (const item of Array.isArray(listings) ? listings : []) {
-      if (!item || matchingRules(item).length) continue;
-      const name = String(item.name || '').trim();
-      if (!cfg.nameRules.includes(name)) continue;
-      const reasons = [];
-      if (!Number.isSafeInteger(item.quantity) || item.quantity < 1) reasons.push('货架数量为 0 或异常，已售罄/不可购买');
-      if (!Number.isFinite(itemUnitPrice(item))) reasons.push('货架整叠价格或数量异常');
-      if (item.isMystery && !cfg.buyMystery) reasons.push('神秘货未开启，不购买');
-      const ranks = cfg.nameRanks || [];
-      if (!reasons.length && !ranks.length) reasons.push('指定名字命中，但品阶一个也没勾（不选 = 不购买）');
-      if (!reasons.length && !ranks.includes(item.rank || '')) {
-        reasons.push(`指定名字命中，但货架是「${item.rank || '未知品阶'}」，当前只勾选 ${ranks.join('/')}；需补勾该品阶才会购买`);
-      }
-      if (reasons.length) out.push({ item, reason: reasons.join('；') });
-    }
-    return out;
   }
 
   // 整叠不可拆：已有53、上限60、货架15，必须跳过而不是伪造quantity=7。
@@ -7906,7 +7952,7 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
 
   function workSignature() {
     return JSON.stringify([cfg.dryRun, cfg.onlyVisible, cfg.buyMystery, cfg.minSpiritStones, cfg.apiBase,
-      cfg.nodeToggles, cfg.nameRules, cfg.nameRanks, cfg.nameStockCap, cfg.typeRules, cfg.descRule]);
+      cfg.nodeToggles, cfg.typeRules]);
   }
   function doneKey(L) { return (cfg.dryRun ? 'tourDryDone_' : 'tourDone_') + L; }
   // 试运行的虚拟库存只在本小时（凡市刷新粒度）内有效：同一波里的不同坊市会互相合计，
@@ -8103,9 +8149,7 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
 
   function pickSummary(picks) {
     return picks.map((i) => {
-      const ws = descWordsOf(i);
-      return `${i.name}(${i.rank || '?'}${i.element ? '/' + i.element : ''})×${i.quantity}〔整叠 ${i.price}／单价 ${Number(itemUnitPrice(i).toFixed(2))}〕`
-        + (ws.length ? '〔词:' + ws.join('/') + '〕' : '');
+      return `${i.name}(${i.rank || '?'}${i.element ? '/' + i.element : ''})×${i.quantity}〔整叠 ${i.price}／单价 ${Number(itemUnitPrice(i).toFixed(2))}〕`;
     }).join('、');
   }
 
@@ -8235,27 +8279,13 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
         }
         if (cfg.dryRun) resetDryIfNewWave();
         const already = new Set(readAttempts(key, cycle));
-        // 账本里有、但服务器货架数量仍大于 0：说明上次 POST 没有成交（5xx/断网可能只丢了回执）。
-        // 已成交的货服务器会返回 quantity=0，因此这里只提醒、不重复下单，且不会误报买成功的货。
-        const heldNamed = [...new Set(snapshot.listings
-          .filter((i) => i && i.quantity > 0 && already.has(i.id) && cfg.nameRules.includes(String(i.name || '').trim()))
-          .map((i) => String(i.name || '').trim()))];
-        if (heldNamed.length) {
-          log(`${item.nodeName || nodeId}·${layerLabel(layer)}：${heldNamed.join('、')} 在本周期购买账本中已有提交记录，`
-            + '但服务器仍显示有货；脚本不会重复下单，请核对库存（上次 5xx/断网可能只丢了成交回执）');
-        }
         const candidates = matchListings(snapshot.listings).filter((i) => !already.has(i.id)
           && !(cfg.dryRun && drySeen.has(key + '|' + cycle + '|' + i.id)));
-        // 即使同架还有别的货可买，也要把指定名的漏买原因写出来，避免“买了别的、这个被静默略过”。
-        for (const miss of diagnoseNamedListings(snapshot.listings)) {
-          log(`${item.nodeName || nodeId}·${layerLabel(layer)}：${miss.item.name}：${miss.reason}`);
-        }
         if (!candidates.length) {
           log(`${item.nodeName || nodeId}·${layerLabel(layer)}：货架 ${snapshot.listings.length} 件，0 件可买`
             + (already.size ? `（本周期已提交 ${already.size} 件，不重复）` : '（规则未命中/品阶或单价不符/库存已满）'));
           return { cycle };
         }
-        if (cfg.descRule.enabled) noteDescAvailability(snapshot.listings);
         if (!cfg.dryRun) await sleep(rand(SELECT_PAUSE.min, SELECT_PAUSE.max));
         if (!alive()) return;
         // 串行锁覆盖查货架→现查库存→查余额→提交→确认，下一层不能用旧库存。
@@ -8291,11 +8321,19 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
         attempted = plan.picks; // 先记在本轮内存中；即使落盘校验失败，catch 也能撤账本
         rememberAttempt(key, cycle, plan.picks);
         await buyChunk(nodeId, layer, plan.picks, summary, item.nodeName);
+        attempted = null; // 已验收成交，后续入库异常不能撤销防重记录
+        if (cfg.autoStore && alive()) {
+          try { await storeHerbs(alive); }
+          catch (err) {
+            coolAfterError(key, err);
+            log('采购已成交，玄品草药入库待核对 · ' + err.message);
+          }
+        }
         return { cycle };
       } catch (err) {
         const status = Number.isInteger(err.status) ? err.status : 0;
         // 明确的 4xx 拒单（含 429 限流、非 408）表示服务端没有处理购买：撤掉“已提交”账本，
-        // 退避结束后补查时还能真正再试。429 不撤会让指定名在退避结束后被当成“已提交”静默略过。
+        // 退避结束后补查时还能真正再试。429 不撤会让商品在退避结束后被当成“已提交”静默略过。
         const rejected = attempted && status >= 400 && status < 500 && status !== 408;
         if (rejected) forgetAttempt(key, cycle, attempted);
         // 5xx/408/断网/回执校验失败：可能已成交也可能没成交，保留账本防重复下单，但必须明确说出来。
@@ -8407,10 +8445,6 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
 #dy-panel .dym-chip:hover{border-color:#6b5b45;color:#d8cfc0}
 #dy-panel .dym-chip.on{border-color:#b9975b;background:#3a2e1c;color:#f3e3bb}
 #dy-panel .dym-chip-xs{font-size:10px;padding:0 6px}
-#dy-panel .dym-desctype{display:flex;align-items:flex-start;gap:6px;margin-top:5px}
-#dy-panel .dym-desctype>.dym-check{flex:0 0 auto;padding-top:1px}
-#dy-panel .dym-desctype .dym-chips{flex:1 1 auto}
-#dy-panel .dym-desctype.off .dym-chips{opacity:.55}
 #dy-panel .dym-nodes{display:grid;grid-template-columns:1fr 1fr;gap:2px 8px}
 #dy-panel .dym-nodes label{display:flex;align-items:center;gap:4px;color:#bfb49f;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #dy-panel .dym-nodes input{accent-color:#b9975b;margin:0;flex:none}
@@ -8473,36 +8507,11 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
           <summary>巡航坊市<span class="dym-side"><span class="dym-count" id="dy-nodecount"></span><span class="dym-links"><a id="dy-all">全选</a><a id="dy-none">全不选</a></span></span></summary>
           <div class="dym-pad"><div class="dym-nodes" id="dy-nodes"></div></div>
         </details>
-        <div class="dym-hint dym-stock-hint">库存合计储物袋+储藏室，同名同品阶单独计算；整叠不可拆，超过上限剩余缺口就跳过；重叠规则取最小已设上限，不限不能绕过已设上限。价格均为每件单价，严格低于才买。同一账号只开一个采购页面（client / play 两站锁不共享）。</div>
-        <details class="dym-sec">
-          <summary>指定物品名<span class="dym-side">${stockCapHTML('dy-namecap', '指定物品名')}</span></summary>
-          <div class="dym-pad">
-            <div class="dym-hint">名字完全一致 · 不选品阶 = 不购买</div>
-            <textarea id="dy-names" rows="2" style="width:100%" placeholder="千年黄精，紫芝，聚气丹"></textarea>
-            <div class="dym-sub">品阶 <span class="dym-hint">不选 = 不购买；名字必须一字不差（「紫云芝」不会买「紫云芝孢」）</span><a id="dy-namerankall" style="margin-left:auto" title="8 个品阶全部勾上">全选</a><a id="dy-nameranknone" title="清空品阶，名字规则不再购买任何材料">全部不购买</a></div>
-            <div class="dym-chips" id="dy-nameranks"></div>
-          </div>
-        </details>
+        <div class="dym-hint dym-stock-hint">库存合计储物袋+储藏室，同名同品阶单独计算；整叠不可拆，超过上限剩余缺口就跳过；价格均为每件单价，严格低于才买。同一账号只开一个采购页面（client / play 两站锁不共享）。</div>
+        <label class="dym-check"><input id="dy-autostore" type="checkbox"> 采购后将袋中全部玄品草药入库</label>
         <details class="dym-sec">
           <summary>分类 × 品阶</summary>
           <div class="dym-pad"><div class="dym-hint">每类独立 · 不选品阶 = 不购买 · 品阶下不选五行 = 不购买（勾开关或品阶会自动全选，再自行收窄）</div><div id="dy-types"></div></div>
-        </details>
-        <details class="dym-sec" open>
-          <summary>描述字词 × 品阶<span class="dym-side">${stockCapHTML('dy-desccap', '描述字词 × 品阶')}</span></summary>
-          <div class="dym-pad">
-            <div class="dym-count" id="dy-desccount"></div>
-            <label class="dym-check"><input type="checkbox" id="dy-descon"> 启用描述筛选</label>
-            <div class="dym-hint">命中任一字词才参与筛选，仍须满足单价和库存上限；类型 / 品阶 / 字词任一未选 = 不购买。</div>
-            <div class="dym-sub">类型 × 品阶 <span class="dym-hint">不选 = 不购买</span><a id="dy-desctypeall" style="margin-left:auto" title="五类各 8 品阶全部勾上">全选</a><a id="dy-desctypenone" title="五类全部取消勾选，描述规则不再购买任何材料">全部不购买</a></div>
-            <div id="dy-desctypes"></div>
-            <div class="dym-sub">字词 <span class="dym-hint">描述包含任一个即可；不选 = 不购买</span><a id="dy-descwordall" style="margin-left:auto" title="35 个字词全部勾上">全选</a><a id="dy-descnone" title="清空字词，描述规则不再购买任何材料">全部不购买</a></div>
-            <div class="dym-chips" id="dy-descwords"></div>
-            <div class="dym-row" style="margin-top:7px">
-              <label class="dym-price" title="每件单价严格低于此值才买；留空或 0 = 不限价">单价&lt;<input id="dy-descmax" type="number" min="0" step="1000" placeholder="不限" aria-label="描述规则单价上限"></label>
-              <span class="dym-hint">低于才买，0 = 不限</span>
-            </div>
-            <div class="dym-hint">草药 / 天材地宝 / 辅助材料 / 妖兽材料 / 矿石 五类各自勾选 8 品阶；勾类型开关 = 该类 8 档全选。灵种、功法典籍、神通秘术不参与，需在「分类 × 品阶」里单独勾选。</div>
-          </div>
         </details>
         <div class="dym-actions">
           <button id="dy-save" class="dym-btn" style="flex:1" title="改动会自动保存；这里可手动立即保存">保存规则</button>
@@ -8520,7 +8529,7 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
     }
     panel.addEventListener('click', (e) => e.stopPropagation());
 
-    for (const key of 'head body title ver min dry visible mystery floor api nodes all none types names nameranks namerankall nameranknone namecap start save clear next log descon desctypes desctypeall desctypenone descwords descwordall descnone descmax desccap desccount nodecount'.split(' ')) {
+    for (const key of 'head body title ver min dry visible mystery floor api nodes all none types autostore start save clear next log nodecount'.split(' ')) {
       els[key] = panel.querySelector(`#dy-${key}`);
     }
 
@@ -8630,20 +8639,6 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
     els.head.addEventListener('pointercancel', endDrag);
     els.head.addEventListener('lostpointercapture', endDrag);
 
-    // 描述字词：品阶与字词都做成可多选的小胶囊
-    const chipHTML = (value, label, on) =>
-      `<label class="dym-chip${on ? ' on' : ''}"><input type="checkbox" value="${value}"${on ? ' checked' : ''}>${label}</label>`;
-    const descTypeLabel = (v) => (MATERIAL_TYPES.find((t) => t.value === v) || {}).label || v;
-    els.desctypes.innerHTML = DESC_TYPES.map((tv) => {
-      const sel = (cfg.descRule.types || {})[tv] || [];
-      return `
-      <div class="dym-desctype${sel.length ? '' : ' off'}" data-type="${tv}">
-        <label class="dym-check"><input type="checkbox" class="dy-desctype-on" value="${tv}"${sel.length ? ' checked' : ''}> ${descTypeLabel(tv)}</label>
-        <div class="dym-chips dy-desctype-ranks">${RANKS_DESC.map((r) => chipHTML(r, r, sel.includes(r))).join('')}</div>
-      </div>`;
-    }).join('');
-    els.descwords.innerHTML = DESC_WORDS.map((w) => chipHTML(w, w, cfg.descRule.words.includes(w))).join('');
-    els.nameranks.innerHTML = RANKS_DESC.map((r) => chipHTML(r, r, (cfg.nameRanks || []).includes(r))).join('');
 
     // 分类 × 品阶：每类折叠，展开后是 8 个品阶，品阶再展开五行
     els.types.innerHTML = MATERIAL_TYPES.map((t) => `
@@ -8715,35 +8710,6 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
         else el.textContent = `已选 ${live} 品阶`;
       });
     }
-    function descSelection() {
-      const types = {};
-      if (els.desctypes) {
-        els.desctypes.querySelectorAll('.dym-desctype').forEach((block) => {
-          const ranks = [...block.querySelectorAll('.dy-desctype-ranks input')].filter((b) => b.checked).map((b) => b.value);
-          if (block.querySelector('.dy-desctype-on').checked && ranks.length) types[block.dataset.type] = ranks;
-        });
-      }
-      const words = els.descwords ? [...els.descwords.querySelectorAll('input')].filter((b) => b.checked).map((b) => b.value) : [];
-      return { types, words };
-    }
-    function updateDescCount() {
-      if (!els.desccount) return;
-      if (!els.descon.checked) { els.desccount.textContent = '未启用'; return; }
-      const sel = descSelection();
-      const tc = Object.keys(sel.types).length;
-      const rc = Object.values(sel.types).reduce((n, r) => n + r.length, 0);
-      els.desccount.textContent = (tc && rc && sel.words.length)
-        ? `已选 ${tc} 类 · ${rc} 档 · ${sel.words.length} 词`
-        : '未选全（不购买）';
-    }
-    function syncDescEnabled() {
-      const on = !!els.descon.checked;
-      for (const n of [els.desctypes, els.descwords, els.descmax, els.desccap]) {
-        if (n && n.style) n.style.opacity = on ? '1' : '.55';
-      }
-      updateDescCount();
-    }
-
     // 胶囊勾选状态、计数、分类块高亮都走同一处，避免各处各写一遍
     panel.addEventListener('change', (e) => {
       const t = e.target;
@@ -8807,29 +8773,7 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
           dropAutoOn(row.closest('.dym-type'));
         }
       }
-      // 描述规则：类型开关 = 该类 8 档全选/全清；勾品阶顺手点亮类型，品阶全清时回关
-      if (t.classList && t.classList.contains('dy-desctype-on')) {
-        const block = t.closest ? t.closest('.dym-desctype') : null;
-        if (block) {
-          block.querySelectorAll('.dy-desctype-ranks input').forEach((b) => {
-            b.checked = !!t.checked;
-            const c = b.closest ? b.closest('.dym-chip') : null;
-            if (c) c.classList.toggle('on', b.checked);
-          });
-          block.classList.toggle('off', !t.checked);
-        }
-      }
-      if (t.closest && t.closest('.dy-desctype-ranks')) {
-        const block = t.closest('.dym-desctype');
-        const on = block ? block.querySelector('.dy-desctype-on') : null;
-        if (block && on) {
-          const any = !!block.querySelectorAll('.dy-desctype-ranks input:checked').length;
-          on.checked = any;
-          block.classList.toggle('off', !any);
-        }
-      }
       updateNodeCount();
-      updateDescCount();
       updateTypeRankCounts();
       persistForm(); // 包括所有库存 select，改动即落盘
     });
@@ -8838,76 +8782,10 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
       if (!t || !t.matches) return;
       if (t.matches('input[type=number], input[type=text], textarea')) persistFormSoon();
     });
-    els.descon.addEventListener('change', syncDescEnabled);
-    els.descnone.onclick = (e) => {
-      e.preventDefault();
-      els.descwords.querySelectorAll('input').forEach((b) => {
-        b.checked = false;
-        const chip = b.closest ? b.closest('.dym-chip') : null;
-        if (chip) chip.classList.remove('on');
-      });
-      updateDescCount();
-      persistForm();
-    };
-    const setChips = (root, on) => {
-      if (!root) return;
-      root.querySelectorAll('input').forEach((b) => {
-        b.checked = on;
-        const chip = b.closest ? b.closest('.dym-chip') : null;
-        if (chip) chip.classList.toggle('on', on);
-      });
-    };
-    els.descwordall.onclick = (e) => {
-      e.preventDefault();
-      setChips(els.descwords, true);
-      updateDescCount();
-      persistForm();
-    };
-    const setAllDescTypes = (on) => {
-      els.desctypes.querySelectorAll('.dym-desctype').forEach((block) => {
-        block.querySelector('.dy-desctype-on').checked = on;
-        block.classList.toggle('off', !on);
-        setChips(block.querySelector('.dy-desctype-ranks'), on);
-      });
-      updateDescCount();
-      persistForm();
-    };
-    els.desctypeall.onclick = (e) => { e.preventDefault(); setAllDescTypes(true); };
-    els.desctypenone.onclick = (e) => { e.preventDefault(); setAllDescTypes(false); };
-    els.namerankall.onclick = (e) => { e.preventDefault(); setChips(els.nameranks, true); persistForm(); };
-    els.nameranknone.onclick = (e) => { e.preventDefault(); setChips(els.nameranks, false); persistForm(); };
-
-    // 双保险：即使页面在捕获阶段就把回车拦掉，也手动插入换行
-    els.names.addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter' || e.isComposing) return;
-      e.stopPropagation();
-      const ta = els.names;
-      const insert = () => {
-        const start = ta.selectionStart ?? ta.value.length;
-        const end = ta.selectionEnd ?? start;
-        ta.value = ta.value.slice(0, start) + '\n' + ta.value.slice(end);
-        ta.selectionStart = ta.selectionEnd = start + 1;
-        persistFormSoon(); // 手动补的换行不会自动派发 input
-      };
-      if (e.defaultPrevented) {
-        e.preventDefault();
-        insert();
-      } else {
-        // 默认换行之后如果页面又拦截了，用 microtask 兜底检查
-        queueMicrotask(() => {
-          if (e.defaultPrevented) insert();
-        });
-      }
-    });
-
     // 回填配置
     els.floor.value = cfg.minSpiritStones;
     els.api.value = cfg.apiBase;
-    els.names.value = cfg.nameRules.join('，');
-    els.namecap.value = String(normalizeStockCap(cfg.nameStockCap));
-    els.descon.checked = cfg.descRule.enabled;
-    els.descmax.value = cfg.descRule.maxPrice || '';
-    els.desccap.value = String(normalizeStockCap(cfg.descRule.stockCap));
+    els.autostore.checked = cfg.autoStore;
     els.nodes.querySelectorAll('input').forEach((b) => { b.checked = !!cfg.nodeToggles[b.value]; });
     els.types.querySelectorAll('.dym-type').forEach((block) => {
       const activeRule = cfg.typeRules.find((r) => r.type === block.dataset.type);
@@ -8933,7 +8811,6 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
     });
     updateNodeCount();
     updateTypeRankCounts();
-    syncDescEnabled();
 
     // 读取表单到配置（保存和启动共用，避免"改了没保存就启动"）
     function readFormIntoConfig() {
@@ -8943,12 +8820,7 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
       cfg.minSpiritStones = Math.max(0, Number(els.floor.value) || 0);
       cfg.apiBase = String(els.api.value || '').trim();
       cfg.nodeToggles = Object.fromEntries([...els.nodes.querySelectorAll('input')].map((b) => [b.value, b.checked]));
-      cfg.nameRules = String(els.names.value || '')
-        .split(/[,，\n\r]+/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-      cfg.nameRanks = [...els.nameranks.querySelectorAll('input')].filter((b) => b.checked).map((b) => b.value);
-      cfg.nameStockCap = normalizeStockCap(els.namecap.value);
+      cfg.autoStore = els.autostore.checked;
       cfg.typeRules = [];
       cfg.typeDrafts = {};
       els.types.querySelectorAll('.dym-type').forEach((block) => {
@@ -8972,23 +8844,12 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
         cfg.typeDrafts[rule.type] = rule; // 所有分类均留草稿，禁用不清空设置
         if (block.querySelector('.dy-type-on').checked) cfg.typeRules.push(rule);
       });
-      const descSel = descSelection();
-      cfg.descRule = {
-        enabled: !!els.descon.checked,
-        types: descSel.types,
-        words: descSel.words,
-        maxPrice: Math.max(0, Number(els.descmax.value) || 0),
-        stockCap: normalizeStockCap(els.desccap.value),
-      };
     }
 
     els.save.onclick = () => {
       if (!persistForm()) return;
       updateNodeCount();
-      updateDescCount();
-      const dr = cfg.descRule;
-      log(`💾 规则已保存（坊市 ${Object.values(cfg.nodeToggles).filter(Boolean).length}/${NODES.length}，`
-        + `描述筛选=${dr.enabled ? Object.keys(dr.types || {}).length + ' 类/' + dr.words.length + ' 词' : '关'}）`);
+      log('规则已保存 · 分类 ' + cfg.typeRules.length + ' 类');
       refreshPreview();
     };
 
@@ -8998,8 +8859,6 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
     refreshPreview();
 
     log('📖 巡游模型：凡市每1小时、珍宝阁每2小时、天宝殿每6小时各自刷新，一刷新就买；每层按区域顺序逛完全部勾选坊市，刷新或重启后未逛完的会自动补上。');
-    log('📖 采购规则：指定物品名（一字不差）、分类×品阶、描述字词×品阶任一命中参与筛选；重叠取最小已设库存上限，按袋+库同名同品阶计数，整叠超缺口跳过；单价严格低于限价才买。');
-    log(`📖 规则改动会自动保存（刷新不丢，运行中即时生效）；已载入 分类 ${cfg.typeRules.length} 类 · 名字 ${cfg.nameRules.length} 个${cfg.nameRanks.length ? '（只收' + cfg.nameRanks.join('/') + '）' : ''} · 描述 ${cfg.descRule.enabled ? Object.keys(cfg.descRule.types || {}).length + ' 类/' + cfg.descRule.words.length + ' 词' : '关'}。`);
     if (cfg.enabled) scheduleAllLayers();
   }
 
@@ -9030,25 +8889,18 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
       }
     }
     const rules = [];
-    if (cfg.nameRules.length) rules.push(`物品名 ${cfg.nameRules.length} 个${cfg.nameRanks.length ? '·' + cfg.nameRanks.join('/') : ''}`);
     if (cfg.typeRules.length) rules.push(`分类 ${cfg.typeRules.length} 类`);
-    const dr = cfg.descRule;
-    const drTypeCount = Object.keys(dr.types || {}).length;
-    const drRankCount = Object.values(dr.types || {}).reduce((n, r) => n + r.length, 0);
-    if (dr.enabled && drTypeCount && drRankCount && dr.words.length) {
-      rules.push(`描述 ${drTypeCount} 类·${drRankCount} 档·${dr.words.length} 词`);
-    }
     els.next.textContent = (lines.length ? lines.join('\n') : '（未勾选坊市）')
       + `\n采购：${rules.join(' · ') || '未设规则（只巡游）'}`;
   }
 
   // 控制台取证口：不改游戏状态，只暴露纯函数与调度状态
   window.__dyMarket = {
-    version: VERSION, cfg, matchListings, descOf, descWordsOf, saveCfg,
+    version: VERSION, cfg, matchListings, saveCfg,
     STOCK_CAP_OPTIONS, STOCK_TYPES, stockKey, stockCapOf, planPurchases, itemUnitPrice,
-    DESC_WORDS, RANKS, RANKS_DESC, NODES, DEFAULT_CFG, MATERIAL_TYPES, DESC_TYPES,
+    RANKS, RANKS_DESC, NODES, DEFAULT_CFG, MATERIAL_TYPES,
     MARKET_REFRESH_MS, computeNextRefresh, planLayerTiming, layerSched,
-    diagnoseNamedListings, readRetryAfter, clampPanelCoordinates,
+    readRetryAfter, clampPanelCoordinates,
     currentCooldown, activeAccountCooldown, activeShelfCooldown, cooldownSummary, coolAfterError,
     getAccountCooling: () => accountCoolingUntil,
     toggleEnabled: () => {
