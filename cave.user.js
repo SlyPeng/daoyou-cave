@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         万界道友 · 洞府执事
 // @namespace    daoyou.cave
-// @version      2.2.0
+// @version      2.2.1
 // @description  洞府日课、周常、满炉推演、蜃楼幻境与九境云游、闭关冲关、抓宠与仓库快筛
 // @match        https://play.idaoyou.cn/*
 // @match        https://client.daoyou.org/*
@@ -22,7 +22,7 @@
     home = () => /^\/game\/?$/.test(location.pathname);
   if (window[id]) return;
   window[id] = true;
-  document.documentElement.dataset.dyCaveVersion = '2.2.0';
+  document.documentElement.dataset.dyCaveVersion = '2.2.1';
   const uid = () => crypto.randomUUID(),
     sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     sect = '/sects/current/';
@@ -7417,10 +7417,10 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
 
 (function () {
   'use strict';
-  document.documentElement.dataset.dyMarketVersion = '2.2.0';
+  document.documentElement.dataset.dyMarketVersion = '2.2.1';
 
   // ───────────────────────── 常量 ─────────────────────────
-  const VERSION = '2.2.0';
+  const VERSION = '2.2.1';
   const STOCK_CAP_OPTIONS = [0, 10, 20, 30, 60, 100];
   const STOCK_TYPES = ['herb', 'ore', 'tcdb', 'aux', 'monster'];
   function normalizeStockCap(value) {
@@ -7758,17 +7758,17 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
     return counts;
   }
 
-  async function storeHerbs(alive) {
+  async function storeMaterials(alive) {
     const bag = await fetchInventoryPages('bag', null, alive);
-    const items = bag.filter((x) => x.definitionId === 'material.v1'
-      && x.instanceData?.type === 'herb' && x.instanceData.rank === '玄品')
+    const items = bag
+      .filter((x) => x.definitionId === 'material.v1')
       .map(({ id, revision }) => ({ id, revision }));
     if (!items.length || !alive() || !cfg.autoStore) return;
     await api('/api/combat-v6/inventory', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'transfer_many', items, location: 'storage' }),
     });
-    log('已入库玄品草药 ' + items.length + ' 组');
+    log('已入库材料 ' + items.length + ' 组');
   }
 
   function matchingRules(item) {
@@ -8323,10 +8323,10 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
         await buyChunk(nodeId, layer, plan.picks, summary, item.nodeName);
         attempted = null; // 已验收成交，后续入库异常不能撤销防重记录
         if (cfg.autoStore && alive()) {
-          try { await storeHerbs(alive); }
+          try { await storeMaterials(alive); }
           catch (err) {
             coolAfterError(key, err);
-            log('采购已成交，玄品草药入库待核对 · ' + err.message);
+            log('采购已成交，材料入库待核对 · ' + err.message);
           }
         }
         return { cycle };
@@ -8508,7 +8508,7 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
           <div class="dym-pad"><div class="dym-nodes" id="dy-nodes"></div></div>
         </details>
         <div class="dym-hint dym-stock-hint">库存合计储物袋+储藏室，同名同品阶单独计算；整叠不可拆，超过上限剩余缺口就跳过；价格均为每件单价，严格低于才买。同一账号只开一个采购页面（client / play 两站锁不共享）。</div>
-        <label class="dym-check"><input id="dy-autostore" type="checkbox"> 采购后将袋中全部玄品草药入库</label>
+        <label class="dym-check"><input id="dy-autostore" type="checkbox"> 采购后将背包全部材料入库（所有品阶）</label>
         <details class="dym-sec">
           <summary>分类 × 品阶</summary>
           <div class="dym-pad"><div class="dym-hint">每类独立 · 不选品阶 = 不购买 · 品阶下不选五行 = 不购买（勾开关或品阶会自动全选，再自行收窄）</div><div id="dy-types"></div></div>
