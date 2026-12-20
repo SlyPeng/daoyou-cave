@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         万界道友 · 洞府执事
 // @namespace    daoyou.cave
-// @version      2.2.2
+// @version      2.2.3
 // @description  满24小时自动领取历练、洞府日课、周常、满炉推演、蜃楼幻境与九境云游、闭关冲关、抓宠与仓库快筛
 // @match        https://play.idaoyou.cn/*
 // @match        https://client.daoyou.org/*
@@ -22,7 +22,7 @@
     home = () => /^\/game\/?$/.test(location.pathname);
   if (window[id]) return;
   window[id] = true;
-  document.documentElement.dataset.dyCaveVersion = '2.2.2';
+  document.documentElement.dataset.dyCaveVersion = '2.2.3';
   const uid = () => crypto.randomUUID(),
     sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     sect = '/sects/current/';
@@ -361,6 +361,7 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
     return false;
   }
   window.dyCaveVerification = Object.freeze({ dialog: verificationDialog, wait: waitForVerification });
+  const invasionRestDelay = 3000;
   // 战斗自动模式、古魔续波和讨伐领奖后返回。
   (() => {
     'use strict';
@@ -373,17 +374,48 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
           button.getClientRects().length > 0
       );
     }
+    const actions = '[data-guide="combat.actions"] button';
+    const footer = '.invasion-operation-footer button';
+    const battleKey = 'dy-battle-initialized';
+    let initialized = '', rest = null;
+    try { initialized = sessionStorage.getItem(battleKey); } catch {}
+    function rememberBattle(path) {
+      initialized = path;
+      try { sessionStorage.setItem(battleKey, path); } catch {}
+    }
+    // 捕获首轮轮询前的手动操作，保留游戏按钮本身的行为。
+    document.addEventListener('click', (event) => {
+      const path = location.pathname.replace(/\/$/, '');
+      const button = event.target.closest?.(actions);
+      if (path.startsWith('/game/combat-v6/') && button &&
+          /^(取消)?自动$/.test(button.textContent.trim())) rememberBattle(path);
+      if (rest && event.target.closest?.(footer) === rest.button) rest.sent = true;
+    }, true);
     setInterval(() => {
-      if (busy || Date.now() - lastClickAt < 2000) return;
-      const path = location.pathname;
+      const path = location.pathname.replace(/\/$/, '');
+      const now = Date.now();
       let button;
-      if (path.startsWith('/game/combat-v6/')) {
-        button = findButton('[data-guide="combat.actions"] button', '自动');
-        if (button?.getAttribute('aria-pressed') === 'true') return;
-      } else if (path.replace(/\/$/, '') === '/game/ancient-demon-invasion') {
-        button = findButton('.invasion-operation-footer button', '开启下一波');
+      if (busy || path !== '/game/ancient-demon-invasion') rest = null;
+      if (busy) return;
+      if (path === '/game/ancient-demon-invasion') {
+        button = findButton(footer, '开启下一波');
+        const wave = document.querySelector('.invasion-wave-banner h2 b')?.textContent;
+        if (!button || !wave) { rest = null; return; }
+        if (rest?.button !== button || rest.wave !== wave) {
+          rest = { button, wave, since: now, sent: false };
+        }
+        if (rest.sent || now - rest.since < invasionRestDelay) return;
+        rest.sent = true;
+      } else if (path.startsWith('/game/combat-v6/') && initialized !== path) {
+        if (findButton(actions, '取消自动')) return rememberBattle(path);
+        button = findButton(actions, '自动');
+        if (button) {
+          rememberBattle(path);
+          if (button.getAttribute('aria-pressed') === 'true') return;
+        }
       }
       if (!button && (path.startsWith('/game/combat-v6/hunt/') || path.startsWith('/game/hunt-team'))) {
+        if (now - lastClickAt < 2000) return;
         const back = findButton('button', '返回讨伐');
         const status = back?.parentElement?.parentElement?.querySelector('[role="status"]');
         if (/此次所得已收妥|助战得胜/.test(status?.textContent ?? '')) button = back;
@@ -2356,13 +2388,20 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
     await tactic(2);
     for (let i = 0; i < 100; i++) {
       const team = d.team;
-      if (!team || team.phase === 'finished') break;
+      if (d.otherCharacter || !team || team.phase === 'finished') break;
       if (team.phase === 'battle' && team.battleId) {
         await arena(team.battleId, '古魔第' + team.wave + '波');
-        await sleep(2000);
+        d = await req(path);
+        if (d.otherCharacter || d.team?.id !== team.id) break;
+        if (d.team.phase === 'rest') continue;
       } else if (team.phase === 'rest') {
-        if (await target()) break;
-        if (!team.leader) break;
+        if (!team.leader || await target()) break;
+        await sleep(invasionRestDelay);
+        check();
+        d = await req(path);
+        check();
+        if (d.otherCharacter || d.team?.id !== team.id || !d.team.leader) break;
+        if (d.team.phase !== 'rest' || d.team.wave !== team.wave) continue;
         await req(path, { type: 'next', runId: team.id, wave: team.wave });
       } else if (
         team.phase === 'assembling' &&
@@ -7502,10 +7541,10 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
 
 (function () {
   'use strict';
-  document.documentElement.dataset.dyMarketVersion = '2.2.1';
+  document.documentElement.dataset.dyMarketVersion = '2.2.3';
 
   // ───────────────────────── 常量 ─────────────────────────
-  const VERSION = '2.2.1';
+  const VERSION = '2.2.3';
   const STOCK_CAP_OPTIONS = [0, 10, 20, 30, 60, 100];
   const STOCK_TYPES = ['herb', 'ore', 'tcdb', 'aux', 'monster'];
   function normalizeStockCap(value) {
@@ -7740,11 +7779,11 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
   }
 
   // 每次提交前读余额，三层共享串行事务，不能各拿一份旧余额同时花。
-  async function getSpiritStones() {
+  async function readWallet() {
     const data = await api('/api/player/resources?keys=currency');
     const value = data?.resources?.currency?.data?.spiritStones;
     if (!Number.isSafeInteger(value) || value < 0) throw new Error('灵石余额无效，本次不购买');
-    return value;
+    return { balance: value, owner: data.cultivatorId };
   }
 
   // 线上前端明确为“整叠价格，本批限购一叠”：请求quantity=1代表一叠，不是一个材料。
@@ -7843,16 +7882,74 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
     return counts;
   }
 
+  // 每个标签页只负责自己的成交，刷新后仍可补做。补做时不再访问购买接口。
+  const pendingKey = 'dy-market-pending-store';
+  let pendingStore = null;
+  try { pendingStore = JSON.parse(sessionStorage.getItem(pendingKey)); } catch {}
+  function savePending(job) {
+    pendingStore = job;
+    try {
+      if (job) sessionStorage.setItem(pendingKey, JSON.stringify(job));
+      else sessionStorage.removeItem(pendingKey);
+    } catch { /* 禁用存储时仍在本页重试 */ }
+  }
+  function canStore() {
+    return cfg.enabled && cfg.autoStore && !cfg.dryRun &&
+      (!cfg.onlyVisible || document.visibilityState === 'visible');
+  }
+  function storeDue() {
+    if (!pendingStore) return false;
+    if (!cfg.enabled || !cfg.autoStore || cfg.dryRun) {
+      savePending(null);
+      return false;
+    }
+    if (Date.now() >= pendingStore.expires) {
+      log('材料入库等待超时，请核对背包');
+      savePending(null);
+      return false;
+    }
+    return canStore() && Date.now() >= pendingStore.next &&
+      !location.pathname.startsWith('/game/combat-v6/') && !currentCooldown('storage');
+  }
+  async function flushStore() {
+    if (!storeDue()) return;
+    const job = pendingStore;
+    const alive = () => job === pendingStore && canStore() && job.base === apiBase();
+    try {
+      if (!alive() || !job.owner || (await readWallet()).owner !== job.owner) {
+        log('角色或站点已变化，取消补入库');
+        savePending(null);
+        return;
+      }
+      await storeMaterials(alive);
+      savePending(null);
+    } catch (err) {
+      if (job !== pendingStore) return;
+      const cooldown = coolAfterError('storage', err);
+      const delay = [3000, 10000, 30000][job.tries] || 60000;
+      savePending({ ...job, tries: job.tries + 1, next: Math.max(Date.now() + delay, cooldown?.until || 0) });
+      log('采购已成交，稍后重试材料入库 · ' + err.message);
+    }
+  }
+  let storeQueued = false;
+  setInterval(() => {
+    if (storeQueued || !storeDue()) return;
+    storeQueued = true;
+    queueMarket(flushStore).catch(err => log('入库排队失败 · ' + err.message))
+      .finally(() => { storeQueued = false; });
+  }, 1000);
+
   async function storeMaterials(alive) {
-    const bag = await fetchInventoryPages('bag', null, alive);
-    const items = bag
-      .filter((x) => x.definitionId === 'material.v1')
-      .map(({ id, revision }) => ({ id, revision }));
-    if (!items.length || !alive() || !cfg.autoStore) return;
+    const materials = async () => (await fetchInventoryPages('bag', null, alive))
+      .filter((x) => x.definitionId === 'material.v1');
+    const items = (await materials()).map(({ id, revision }) => ({ id, revision }));
+    if (!items.length) return;
+    if (!alive()) throw new Error('任务已变更');
     await api('/api/combat-v6/inventory', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'transfer_many', items, location: 'storage' }),
     });
+    if ((await materials()).length) throw new Error('背包仍有材料');
     log('已入库材料 ' + items.length + ' 组');
   }
 
@@ -8376,7 +8473,7 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
         // 串行锁覆盖查货架→现查库存→查余额→提交→确认，下一层不能用旧库存。
         const counts = await getStockCounts(candidates, alive);
         if (!alive()) return;
-        const balance = await getSpiritStones();
+        const { balance, owner } = await readWallet();
         if (!alive()) return;
         if (cycle <= Date.now()) {
           log(`${item.nodeName || nodeId}·${layerLabel(layer)}：货架已跨刷新边界，放弃旧货架选单，下一轮重新核对`);
@@ -8405,14 +8502,15 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
         if (!alive()) return;
         attempted = plan.picks; // 先记在本轮内存中；即使落盘校验失败，catch 也能撤账本
         rememberAttempt(key, cycle, plan.picks);
+        const base = apiBase();
         await buyChunk(nodeId, layer, plan.picks, summary, item.nodeName);
         attempted = null; // 已验收成交，后续入库异常不能撤销防重记录
-        if (cfg.autoStore && alive()) {
-          try { await storeMaterials(alive); }
-          catch (err) {
-            coolAfterError(key, err);
-            log('采购已成交，材料入库待核对 · ' + err.message);
+        if (cfg.autoStore && cfg.enabled && !cfg.dryRun) {
+          if (!pendingStore || pendingStore.owner !== owner || pendingStore.base !== base ||
+              pendingStore.expires <= Date.now()) {
+            savePending({ owner, base, tries: 0, next: 0, expires: Date.now() + 1800000 });
           }
+          await flushStore();
         }
         return { cycle };
       } catch (err) {
@@ -8438,6 +8536,10 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
         return { cycle, failed: true, pending: true, until: cooldown ? cooldown.until : 0 };
       }
     };
+    return queueMarket(execute);
+  }
+
+  function queueMarket(execute) {
     const locked = () => {
       // Web Locks让同源多个标签页的库存读取与成交也互斥；老浏览器至少保证本页三层串行。
       if (typeof navigator !== 'undefined' && navigator.locks?.request) {
@@ -8906,6 +9008,7 @@ if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && wind
       cfg.apiBase = String(els.api.value || '').trim();
       cfg.nodeToggles = Object.fromEntries([...els.nodes.querySelectorAll('input')].map((b) => [b.value, b.checked]));
       cfg.autoStore = els.autostore.checked;
+      if (!cfg.autoStore) savePending(null);
       cfg.typeRules = [];
       cfg.typeDrafts = {};
       els.types.querySelectorAll('.dym-type').forEach((block) => {
