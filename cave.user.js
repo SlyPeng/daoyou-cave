@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         万界道友 · 洞府执事
 // @namespace    daoyou.cave
-// @version      2.2.1
-// @description  洞府日课、周常、满炉推演、蜃楼幻境与九境云游、闭关冲关、抓宠与仓库快筛
+// @version      2.2.2
+// @description  满24小时自动领取历练、洞府日课、周常、满炉推演、蜃楼幻境与九境云游、闭关冲关、抓宠与仓库快筛
 // @match        https://play.idaoyou.cn/*
 // @match        https://client.daoyou.org/*
 // @grant        none
@@ -22,7 +22,7 @@
     home = () => /^\/game\/?$/.test(location.pathname);
   if (window[id]) return;
   window[id] = true;
-  document.documentElement.dataset.dyCaveVersion = '2.2.1';
+  document.documentElement.dataset.dyCaveVersion = '2.2.2';
   const uid = () => crypto.randomUUID(),
     sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     sect = '/sects/current/';
@@ -411,6 +411,90 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
     const key = id + ':' + owner + ':' + k;
     if (v !== undefined) localStorage.setItem(key, JSON.stringify(v));
     return JSON.parse(localStorage.getItem(key) || 'null');
+  }
+  // 历练可在洞府之外结算。计时器只负责唤醒，是否满额以服务端时间为准。
+  function monitorYield() {
+    const minute = 60000, cap = 24 * 60 * minute;
+    const inGame = () => /^\/game(?:\/|$)/.test(location.pathname);
+    let running = false, nextCheck = 0;
+    function report(message) {
+      if (root?.isConnected && info && historyEl && !busy) log(message);
+      else console.info('[洞府执事]', message);
+    }
+    async function collect() {
+      const response = await fetch(api + '/player/resources?keys=profile', {
+        credentials: 'include', cache: 'no-store', signal: AbortSignal.timeout(15000),
+      });
+      if (!response.ok) fail('角色状态 HTTP ' + response.status);
+      const body = await response.json();
+      const snapshot = body.data ?? body;
+      const owner = snapshot.cultivatorId;
+      const player = snapshot.resources?.profile?.data?.cultivator;
+      const now = Date.parse(snapshot.serverTime);
+      const start = Date.parse(player?.last_yield_at);
+      if (!owner || player?.id !== owner || !Number.isFinite(now - start))
+        fail('角色或历练时间未就绪');
+      const remaining = start + cap - now;
+      if (remaining > 0) return Math.min(remaining, 30 * minute);
+      if (!inGame() || busy || verificationDialog()) return minute;
+
+      // 断网、刷新或换标签页后，同一角色同一轮仍使用原请求号。
+      let pending = local('yieldClaim', undefined, owner);
+      if (pending?.start !== start) {
+        pending = local('yieldClaim', { start, requestId: uid() }, owner);
+      }
+      if (pending.done) return 5 * minute;
+      const claim = await fetch(api + '/stream/cultivator/yield', {
+        method: 'POST', credentials: 'include', signal: AbortSignal.timeout(45000),
+        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+        body: JSON.stringify({ requestId: pending.requestId }),
+      });
+      if (!claim.ok || !claim.body) fail('领取 HTTP ' + claim.status);
+      // 首个 result 已完成结算，后面的历练故事不参与奖励判定。
+      const reader = claim.body.pipeThrough(new TextDecoderStream()).getReader();
+      try {
+        let buffer = '';
+        while (true) {
+          const { value, done } = await reader.read();
+          buffer += value ?? '';
+          const lines = buffer.split('\n');
+          buffer = done ? '' : lines.pop();
+          for (const line of lines) {
+            if (!/^data:\s*\{/.test(line)) continue;
+            const event = JSON.parse(line.slice(5));
+            if (event.type === 'error') fail(event.error || '领取失败');
+            if (event.type !== 'result' || !event.data) continue;
+            local('yieldClaim', { ...pending, done: true }, owner);
+            report(player.name + ' · 历练已领取 · 灵石 +' + event.data.amount);
+            return 30 * minute;
+          }
+          if (done) fail('未收到领取回执');
+        }
+      } finally {
+        await reader.cancel().catch(() => {});
+      }
+    }
+    async function tick() {
+      if (!inGame()) { nextCheck = 0; return; }
+      if (running || busy || Date.now() < nextCheck || verificationDialog()) return;
+      running = true;
+      try {
+        const delay = await navigator.locks.request(id, { ifAvailable: true },
+          (lock) => lock ? collect() : minute);
+        nextCheck = Date.now() + delay;
+      } catch (e) {
+        nextCheck = Date.now() + 5 * minute;
+        report('历练待核对 · ' + e.message);
+      } finally {
+        running = false;
+      }
+    }
+    setInterval(tick, minute);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) void tick();
+    });
+    window.addEventListener('pageshow', tick);
+    void tick();
   }
   async function wait(until, label) {
     while (Date.now() < until) {
@@ -7411,6 +7495,7 @@ article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew],[data-plan
   window.addEventListener('daoyou:play-verification-required', () => setTimeout(startVerificationIfNeeded, 50));
   window.addEventListener('pagehide', () => cancelVerificationComputation?.());
   mount();
+  monitorYield();
 })();
 
 if (['play.idaoyou.cn', 'client.daoyou.org'].includes(location.hostname) && window.top === window.self) {
