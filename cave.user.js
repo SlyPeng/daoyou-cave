@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         万界道友 · 洞府执事
 // @namespace    daoyou.cave
-// @version      2.2.3
+// @version      2.2.4
 // @description  满24小时自动领取历练、洞府日课、周常、满炉推演、蜃楼幻境与九境云游、闭关冲关、抓宠与仓库快筛
 // @match        https://play.idaoyou.cn/*
 // @match        https://client.daoyou.org/*
@@ -22,7 +22,7 @@
     home = () => /^\/game\/?$/.test(location.pathname);
   if (window[id]) return;
   window[id] = true;
-  document.documentElement.dataset.dyCaveVersion = '2.2.3';
+  document.documentElement.dataset.dyCaveVersion = '2.2.4';
   const uid = () => crypto.randomUUID(),
     sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     sect = '/sects/current/';
@@ -365,7 +365,8 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
   // 战斗自动模式、古魔续波和讨伐领奖后返回。
   (() => {
     'use strict';
-    document.documentElement.dataset.dyBattle = 'integrated';
+    if (document.documentElement.dataset.dyBattle === 'session-v2') return;
+    document.documentElement.dataset.dyBattle = 'session-v2';
     let lastClickAt = 0;
     function findButton(selector, text) {
       return Array.from(document.querySelectorAll(selector)).find(
@@ -377,20 +378,54 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
     const actions = '[data-guide="combat.actions"] button';
     const footer = '.invasion-operation-footer button';
     const battleKey = 'dy-battle-initialized';
-    let initialized = '', rest = null;
+    let initialized, rest = null;
     try { initialized = sessionStorage.getItem(battleKey); } catch {}
-    function rememberBattle(path) {
-      initialized = path;
-      try { sessionStorage.setItem(battleKey, path); } catch {}
-    }
-    // 捕获首轮轮询前的手动操作，保留游戏按钮本身的行为。
-    document.addEventListener('click', (event) => {
+    // 同页连战时容器可能复用，换回合时指令栏又会重建。以战斗组件的 session 为准。
+    function battleId(button) {
+      const battle = button.closest('.cv6-battle');
+      if (!battle) return;
+      const keys = Object.keys(battle);
+      const props = battle[keys.find(k => k.startsWith('__reactProps$'))];
+      let fiber = battle[keys.find(k => k.startsWith('__reactFiber$'))];
+      if (props && fiber?.memoizedProps !== props) fiber = fiber?.alternate;
+      for (let node = fiber?.return; node; node = node.return) {
+        const session = node.memoizedProps?.session;
+        if (session?.sessionId) return 'session:' + session.sessionId;
+      }
       const path = location.pathname.replace(/\/$/, '');
+      return path.startsWith('/game/combat-v6/') ? path : battle;
+    }
+    function rememberBattle(key) {
+      initialized = key;
+      if (typeof key === 'string') {
+        try { sessionStorage.setItem(battleKey, key); } catch {}
+      }
+    }
+    document.addEventListener('click', (event) => {
       const button = event.target.closest?.(actions);
-      if (path.startsWith('/game/combat-v6/') && button &&
-          /^(取消)?自动$/.test(button.textContent.trim())) rememberBattle(path);
+      if (button && /^(取消)?自动$/.test(button.textContent.trim())) {
+        const key = battleId(button);
+        if (!key) return;
+        // 兼容同时运行的旧版轮询。允许用户随时用鼠标、触屏或键盘切换。
+        if (!event.isTrusted && initialized === key && button.textContent.trim() === '自动') {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          return;
+        }
+        rememberBattle(key);
+      }
       if (rest && event.target.closest?.(footer) === rest.button) rest.sent = true;
     }, true);
+    function enterBattle() {
+      const button = findButton(actions, '取消自动') || findButton(actions, '自动');
+      if (!button) return;
+      const key = battleId(button);
+      if (!key || initialized === key) return;
+      if (button.textContent.trim() === '自动' && button.getAttribute('aria-pressed') !== 'true') {
+        button.click();
+      }
+      rememberBattle(key);
+    }
     setInterval(() => {
       const path = location.pathname.replace(/\/$/, '');
       const now = Date.now();
@@ -406,13 +441,8 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
         }
         if (rest.sent || now - rest.since < invasionRestDelay) return;
         rest.sent = true;
-      } else if (path.startsWith('/game/combat-v6/') && initialized !== path) {
-        if (findButton(actions, '取消自动')) return rememberBattle(path);
-        button = findButton(actions, '自动');
-        if (button) {
-          rememberBattle(path);
-          if (button.getAttribute('aria-pressed') === 'true') return;
-        }
+      } else {
+        enterBattle();
       }
       if (!button && (path.startsWith('/game/combat-v6/hunt/') || path.startsWith('/game/hunt-team'))) {
         if (now - lastClickAt < 2000) return;
