@@ -37,7 +37,43 @@
     level,
     menuLoad,
     menuAt = 0,
-    epoch = 0;
+    epoch = 0,
+    autoRecoveryEnabled = false,
+    autoRecoveryTimer = 0,
+    autoRecoveryBusy = false,
+    autoRecoveryNoPillLogged = false,
+    autoHpThreshold = 0.7,
+    autoMpThreshold = 0.7;
+  const AUTO_RECOVERY_INTERVAL = 5000,
+    AUTO_RECOVERY_SETTINGS_KEY = id + ':recovery-thresholds',
+    AUTO_RECOVERY_ENABLED_KEY = id + ':recovery-enabled';
+  function loadAutoRecoveryThresholds() {
+    let raw;
+    try {
+      raw = localStorage.getItem(AUTO_RECOVERY_SETTINGS_KEY);
+    } catch (error) {
+      console.warn('[洞府·自动回复] 门槛设置读取失败', error);
+      return;
+    }
+    if (!raw) return;
+    let saved;
+    try {
+      saved = JSON.parse(raw);
+    } catch (error) {
+      console.warn('[洞府·自动回复] 门槛设置读取失败', error);
+      return;
+    }
+    if (Number.isFinite(saved?.hp) && saved.hp >= 0 && saved.hp <= 100)
+      autoHpThreshold = saved.hp / 100;
+    if (Number.isFinite(saved?.mp) && saved.mp >= 0 && saved.mp <= 100)
+      autoMpThreshold = saved.mp / 100;
+  }
+  loadAutoRecoveryThresholds();
+  try {
+    autoRecoveryEnabled = localStorage.getItem(AUTO_RECOVERY_ENABLED_KEY) === '1';
+  } catch (error) {
+    console.warn('[洞府·自动回复] 开关状态读取失败', error);
+  }
   function verifyNotice(text) {
     try {
       if (root?.isConnected && historyEl && info) log(text);
@@ -462,8 +498,12 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
     if (stop || !home() || !root?.isConnected) fail('已暂停');
   }
   function log(text) {
-    info.textContent = text;
+    if (info) info.textContent = text;
     const row = document.createElement('li');
+    if (!historyEl) {
+      console.log('[洞府]', text);
+      return;
+    }
     row.textContent =
       new Date().toLocaleTimeString('zh-CN', { hour12: false }) + '　' + text;
     historyEl.prepend(row);
@@ -567,12 +607,13 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
     }
   }
   let chain = Promise.resolve();
-  function req(path, body, key, stream = false, method) {
+  function req(path, body, key, stream = false, method, background = false) {
     const stamp = epoch;
     const run = chain.then(async () => {
       await sleep(Math.max(0, last + 650 - Date.now()));
-      check();
-      if (stamp !== epoch) fail('已切换任务');
+      if (!background) check();
+      if (!background && stamp !== epoch) fail('已切换任务');
+      if (background && busy) fail('洞府任务执行中');
       last = Date.now();
       const headers = body ? { 'Content-Type': 'application/json' } : {};
       if (key) headers['Idempotency-Key'] = key;
@@ -595,8 +636,8 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
       for (let attempt = 0; ; attempt++) {
         if (attempt) {
           await sleep(attempt * 1500);
-          check();
-          if (stamp !== epoch) fail('已切换任务');
+          if (!background) check();
+          if (!background && stamp !== epoch) fail('已切换任务');
           last = Date.now();
         }
         try {
@@ -612,15 +653,15 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
           });
           raw = await response.text();
         } catch (e) {
-          check();
-          if (stamp !== epoch) fail('已切换任务');
+          if (!background) check();
+          if (!background && stamp !== epoch) fail('已切换任务');
           if (!readOnly) {
-            stop = true;
+            if (!background) stop = true;
             fail('连接中断，提交结果待核对，勿重复执行');
           }
           const reason = e.name === 'TimeoutError' ? '超时' : '连接中断';
           if (attempt >= retries) {
-            stop = true;
+            if (!background) stop = true;
             fail((label || route) + '读取失败 · ' + reason);
           }
           log(
@@ -635,11 +676,12 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
           continue;
         }
         if (response.status === 428) {
+          if (background) fail('需要辨符验证，暂不执行自动回复');
           window.dispatchEvent(new Event('daoyou:play-verification-required'));
           verifyNotice('遇到辨符，正在自动验证…');
           const verified = await waitForVerification(90000);
           if (!verified) {
-            stop = true;
+            if (!background) stop = true;
             fail('辨符未通过，请手动完成验证后重新操作');
           }
           verifyNotice('辨符已通过，继续当前操作');
@@ -672,7 +714,7 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
           detail.analysisFinal
         )
           return { refunded: true, message: detail.error };
-        stop = true;
+        if (!background) stop = true;
         fail(
           (readOnly && label ? label : '服务') +
             '返回 ' +
@@ -689,7 +731,7 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
       try {
         b = JSON.parse(raw);
       } catch {
-        stop = true;
+        if (!background) stop = true;
         fail('响应异常，请核对游戏记录');
       }
       if (!response.ok || b.success === false)
@@ -2046,7 +2088,7 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
         ' 灵石',
     );
   }
-  async function inventory(location, kind) {
+  async function inventory(location, kind, background = false) {
     let out = [];
     for (let page = 0; page < 100; page++) {
       const d = await req(
@@ -2054,6 +2096,11 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
           new URLSearchParams(
             kind ? { location, kind, page } : { location, page },
           ),
+        undefined,
+        undefined,
+        false,
+        undefined,
+        background,
       );
       out.push(...d.items);
       if (out.length >= d.total || !d.items.length) break;
@@ -5325,6 +5372,9 @@ article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew],[data-plan
 #dy-cave-steward button:hover,#dy-cave-steward button:focus-visible,#dy-cave-steward [data-all]{color:var(--color-crimson)}
 #dy-cave-steward details,#dy-cave-steward small,#dy-cave-steward summary{font-size:.8rem;color:var(--color-ink-secondary);line-height:1.75}
 #dy-cave-steward summary{cursor:pointer;overflow-wrap:anywhere;margin-top:.35rem}
+#dy-cave-steward [data-recovery-fields]{display:flex;flex-wrap:wrap;align-items:center;gap:.25rem 1rem}
+#dy-cave-steward [data-recovery-fields] label{display:flex;align-items:center;gap:.3rem}
+#dy-cave-steward [data-recovery-fields] input{width:4em;border-bottom:1px solid currentColor;font:inherit;background:transparent;color:inherit}
 #dy-cave-steward ul{max-height:12rem;overflow:auto;overflow-wrap:anywhere}
 #dy-cave-steward [data-level]{color:var(--color-teal)}
 #dy-cave-steward [data-menu]{position:absolute;top:3.5rem;left:0;right:0;z-index:15;padding:.6rem .85rem;max-height:min(42vh,22rem);overflow:auto;background:var(--color-paper);border:1px solid color-mix(in srgb,currentColor 23%,transparent);box-shadow:0 9px 28px #0002}
@@ -5614,7 +5664,7 @@ article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew],[data-plan
   const wildBase = '/combat-v6/wild',
     rosterPath = '/combat-v6/beasts';
   const creature = (x) => speciesBook[x.speciesId.split('.').pop()];
-  async function useOne(item) {
+  async function useOne(item, background = false) {
     if (item.location === 'storage') {
       await req('/combat-v6/inventory', {
         action: 'transfer',
@@ -5642,8 +5692,121 @@ article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew],[data-plan
       consumableId: item.id,
       revision: item.revision,
       quantity: 1,
-    });
+    }, undefined, false, undefined, background);
     log('已使用 ' + item.name);
+  }
+  function setAutoRecoveryEnabled(enabled, message) {
+    autoRecoveryEnabled = enabled;
+    try {
+      localStorage.setItem(AUTO_RECOVERY_ENABLED_KEY, enabled ? '1' : '0');
+    } catch (error) {
+      console.warn('[洞府·自动回复] 开关状态保存失败', error);
+    }
+    clearInterval(autoRecoveryTimer);
+    autoRecoveryTimer = 0;
+    const button = root?.querySelector('[data-auto-recovery]');
+    if (button) {
+      button.setAttribute('aria-checked', String(enabled));
+      button.textContent = enabled ? '自动回血/回蓝 · 开' : '自动回血/回蓝 · 关';
+      button.title = enabled
+        ? '停止自动使用回血、回蓝丹药'
+        : '启动自动使用回血、回蓝丹药';
+    }
+    if (message) log(message);
+    if (enabled) {
+      autoRecoveryNoPillLogged = false;
+      autoRecoveryTimer = setInterval(autoRecoveryTick, AUTO_RECOVERY_INTERVAL);
+      autoRecoveryTick();
+    }
+  }
+  function getRecoveryValue(condition, resource) {
+    const aliases = resource === 'hp' ? ['hp', 'health'] : ['mp'];
+    for (const key of aliases) {
+      const value = condition?.resources?.[key] ?? condition?.gauges?.[key];
+      if (value) return value;
+    }
+    fail('找不到' + (resource === 'hp' ? '血量' : '法力') + '数据');
+  }
+  function recoveryAmount(item, resource) {
+    const aliases = resource === 'hp' ? ['hp', 'health'] : ['mp'];
+    const operations = item.instanceData?.spec?.operations;
+    if (!Array.isArray(operations)) return 0;
+    return operations.reduce((amount, operation) => {
+      if (
+        operation.type === 'restore_resource' &&
+        aliases.includes(operation.resource) &&
+        Number.isFinite(operation.value) &&
+        operation.value > 0
+      ) return amount + operation.value;
+      return amount;
+    }, 0);
+  }
+  function selectRecoveryPill(items, resource, deficit) {
+    let bestSufficient = null, strongest = null;
+    for (const item of items) {
+      if (item.location !== 'bag' || !Number.isFinite(item.quantity) || item.quantity < 1) continue;
+      const spec = item.instanceData?.spec;
+      if (!spec || spec.kind === 'talisman') continue;
+      const amount = recoveryAmount(item, resource);
+      if (amount <= 0) continue;
+      if (!strongest || amount > strongest.amount) strongest = { item, amount };
+      if (amount >= deficit && (!bestSufficient || amount < bestSufficient.amount))
+        bestSufficient = { item, amount };
+    }
+    return bestSufficient?.item ?? strongest?.item ?? null;
+  }
+  async function autoRecoveryTick() {
+    if (!autoRecoveryEnabled || autoRecoveryBusy || busy ||
+        document.visibilityState !== 'visible') return;
+    autoRecoveryBusy = true;
+    try {
+      const data = await req('/player/resources?keys=condition', undefined, undefined,
+        false, undefined, true);
+      const condition = data.resources?.condition?.data ?? data.condition?.data ??
+        data.condition ?? data;
+      const needs = [];
+      for (const [resource, threshold] of [['hp', autoHpThreshold], ['mp', autoMpThreshold]]) {
+        if (threshold === 0) continue;
+        const value = getRecoveryValue(condition, resource);
+        if (!Number.isFinite(value.current) || !Number.isFinite(value.max) || value.max <= 0)
+          fail((resource === 'hp' ? '血量' : '法力') + '数据异常，无法自动回复');
+        if (value.current / value.max < threshold)
+          needs.push({ resource, deficit: Math.max(0, value.max - value.current) });
+      }
+      if (!needs.length) return;
+      const pills = await inventory('bag', 'consumable', true);
+      for (const need of needs) {
+        const pill = selectRecoveryPill(pills, need.resource, need.deficit);
+        if (!pill) continue;
+        if (!autoRecoveryEnabled || busy) return;
+        autoRecoveryNoPillLogged = false;
+        await useOne(pill, true);
+        return;
+      }
+      if (!autoRecoveryNoPillLogged) {
+        log('背包中没有符合门槛的回血/回蓝丹药');
+        autoRecoveryNoPillLogged = true;
+      }
+    } catch (error) {
+      if (error.message === '洞府任务执行中') return;
+      log('自动回复暂时失败，保持开启状态 · ' + error.message);
+      console.warn('[洞府·自动回复]', error);
+    } finally {
+      autoRecoveryBusy = false;
+    }
+  }
+  function saveRecoveryThresholds() {
+    const hpInput = root.querySelector('[data-hp-threshold]');
+    const mpInput = root.querySelector('[data-mp-threshold]');
+    const hp = Number(hpInput.value);
+    const mp = Number(mpInput.value);
+    if (!hpInput.value.trim() || !mpInput.value.trim() || !Number.isFinite(hp) ||
+        !Number.isFinite(mp) || hp < 0 || hp > 100 || mp < 0 || mp > 100)
+      fail('回血与回蓝门槛须为 0–100 的百分比');
+    localStorage.setItem(AUTO_RECOVERY_SETTINGS_KEY, JSON.stringify({ hp, mp }));
+    autoHpThreshold = hp / 100;
+    autoMpThreshold = mp / 100;
+    log('自动回复门槛已保存 · 血量 ' + hp + '% · 法力 ' + mp + '%');
   }
   async function lightLure(price, region) {
     const find = async (where) =>
@@ -6946,7 +7109,7 @@ article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew],[data-plan
     root.dataset.version = document.documentElement.dataset.dyCaveVersion;
     root.dataset.busy = '0';
     root.innerHTML =
-      '<h2 class="text-ink-secondary mb-2 text-xs font-normal tracking-[0.28em]">执事</h2><div class="bar"><span data-plan><button data-all disabled>一键日常周常</button><button data-config aria-label="日常周常选项" aria-expanded="false">▾</button><div data-menu data-options hidden></div></span><span data-brew><button aria-haspopup="true" title="悬停选方，双击仅复用实炉">炼丹 ▾</button><div data-menu hidden></div></span><button data-sell title="背包和仓库 · 玄品丹单堆超过50颗 · 确认后公开寄售">一键上架</button><button data-dao>功法悟道 ▾</button><div data-menu data-books hidden></div><button data-retreat>一键闭关 ▾</button><button data-hunt>一键抓宠 ▾</button><div data-menu data-actions hidden></div><button data-tower>秘境探险 <small data-level></small></button><button data-cloud title="按本境云游，续局优先，新局50灵气">云游</button><button data-stop>停止</button></div><div data-ranks aria-live="polite"></div><details><summary aria-live="polite"></summary><ul></ul></details>';
+      '<h2 class="text-ink-secondary mb-2 text-xs font-normal tracking-[0.28em]">执事</h2><div class="bar"><span data-plan><button data-all disabled>一键日常周常</button><button data-config aria-label="日常周常选项" aria-expanded="false">▾</button><div data-menu data-options hidden></div></span><span data-brew><button aria-haspopup="true" title="悬停选方，双击仅复用实炉">炼丹 ▾</button><div data-menu hidden></div></span><button data-sell title="背包和仓库 · 玄品丹单堆超过50颗 · 确认后公开寄售">一键上架</button><button data-dao>功法悟道 ▾</button><div data-menu data-books hidden></div><button data-retreat>一键闭关 ▾</button><button data-hunt>一键抓宠 ▾</button><div data-menu data-actions hidden></div><button data-tower>秘境探险 <small data-level></small></button><button data-cloud title="按本境云游，续局优先，新局50灵气">云游</button><button data-auto-recovery type="button" role="switch" aria-checked="false" title="启动自动使用回血、回蓝丹药">自动回血/回蓝 · 关</button><button data-stop>停止</button></div><div data-ranks aria-live="polite"></div><details><summary aria-live="polite"></summary><ul></ul></details><details data-recovery-settings><summary>自动回复门槛</summary><div data-recovery-fields><label>血量低于 <input data-hp-threshold type="number" min="0" max="100" step="1"> %</label><label>法力低于 <input data-mp-threshold type="number" min="0" max="100" step="1"> %</label><button data-save-recovery-thresholds type="button">保存门槛</button></div></details>';
     const $ = (sel) => root.querySelector(sel);
     for (const [title,path] of boards) {
       const item = document.createElement('a');
@@ -6980,6 +7143,36 @@ article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew],[data-plan
     menuAt = 0;
     info.textContent = '悬停勾选日课 · 云游可开启灵气监控';
     wirePlan(root);
+    const hpThresholdInput = $('[data-hp-threshold]');
+    const mpThresholdInput = $('[data-mp-threshold]');
+    hpThresholdInput.value = String(autoHpThreshold * 100);
+    mpThresholdInput.value = String(autoMpThreshold * 100);
+    const autoRecoveryButton = $('[data-auto-recovery]');
+    autoRecoveryButton.setAttribute('aria-checked', String(autoRecoveryEnabled));
+    autoRecoveryButton.textContent = autoRecoveryEnabled
+      ? '自动回血/回蓝 · 开'
+      : '自动回血/回蓝 · 关';
+    autoRecoveryButton.title = autoRecoveryEnabled
+      ? '停止自动使用回血、回蓝丹药'
+      : '启动自动使用回血、回蓝丹药';
+    autoRecoveryButton.onclick = () =>
+      setAutoRecoveryEnabled(
+        !autoRecoveryEnabled,
+        autoRecoveryEnabled
+          ? '自动回血/回蓝已关闭'
+          : '自动回血/回蓝已启动 · 血量低于 ' +
+              hpThresholdInput.value +
+              '%、法力低于 ' +
+              mpThresholdInput.value +
+              '% 时检查',
+      );
+    $('[data-save-recovery-thresholds]').onclick = () => {
+      try {
+        saveRecoveryThresholds();
+      } catch (error) {
+        log('自动回复门槛未保存 · ' + error.message);
+      }
+    };
     const merge = document.createElement('button');
     merge.type = 'button';
     merge.textContent = '一键合成阵纹';
@@ -7564,6 +7757,7 @@ article[data-dy-scenery] #dy-cave-steward .bar>:is(button,[data-brew],[data-plan
   window.addEventListener('daoyou:play-verification-required', () => setTimeout(startVerificationIfNeeded, 50));
   window.addEventListener('pagehide', () => cancelVerificationComputation?.());
   mount();
+  setTimeout(() => setAutoRecoveryEnabled(autoRecoveryEnabled), 0);
   monitorYield();
 })();
 
