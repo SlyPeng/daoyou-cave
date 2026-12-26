@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         万界道友 · 洞府执事
 // @namespace    daoyou.cave
-// @version      2.2.4
+// @version      2.2.5
 // @description  满24小时自动领取历练、洞府日课、周常、满炉推演、蜃楼幻境与九境云游、闭关冲关、抓宠与仓库快筛
 // @match        https://play.idaoyou.cn/*
 // @match        https://client.daoyou.org/*
@@ -22,7 +22,7 @@
     home = () => /^\/game\/?$/.test(location.pathname);
   if (window[id]) return;
   window[id] = true;
-  document.documentElement.dataset.dyCaveVersion = '2.2.4';
+  document.documentElement.dataset.dyCaveVersion = '2.2.5';
   const uid = () => crypto.randomUUID(),
     sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     sect = '/sects/current/';
@@ -362,6 +362,97 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
   }
   window.dyCaveVerification = Object.freeze({ dialog: verificationDialog, wait: waitForVerification });
   const invasionRestDelay = 3000;
+  function invasionCommands(session) {
+    if (!session?.invasion || session.spectator || session.stage !== 'collecting' ||
+        session.submittedUnitIds?.includes(session.controlledUnitId)) return 'AUTO';
+    const options = session.controlledCommandOptions;
+    if (!options?.length || options.length > 2 || options.some(entry => !entry.canSubmit)) return 'AUTO';
+    const alive = session.units.filter(unit => unit.hp > 0 && !unit.dead && !unit.downed && !unit.escaped);
+    const self = alive.find(unit => unit.id === session.controlledUnitId);
+    const hero = options.find(entry => entry.unitId === self?.id);
+    if (!hero || self?.kind !== 'player') return 'AUTO';
+    const has = (unit, id) => unit.statuses.some(status => status.id === id);
+    const allies = alive.filter(unit => unit.side === self.side);
+    const marked = allies.filter(unit => has(unit, 'hunt.demon.mark'))
+      .sort((left, right) => left.hp / left.maxHp - right.hp / right.maxHp);
+    if (!marked.length) return 'AUTO';
+    const enemies = alive.filter(unit => unit.side !== self.side);
+    const sources = new Map();
+    let caster;
+    for (const { event } of session.events ?? []) {
+      if (event.type === 'actionStart') {
+        caster = event.command?.skillId === 'hunt.mark' ? event.unitId : undefined;
+      }
+      if (event.statusId !== 'hunt.demon.mark') continue;
+      if (event.type === 'statusRemoved') sources.delete(event.unitId);
+      if (event.type === 'statusApplied') {
+        const previous = sources.get(event.unitId) ?? [];
+        sources.set(event.unitId, [...previous, event.sourceId ?? caster]);
+      }
+    }
+    const disabled = ['bailu.status.still', 'bailu.status.soul', 'bailu.status.confusion',
+      'guanghan.status.ice', 'xiaoyue.status.seal', 'wuxiang.status.ice',
+      'wuxiang.status.ice_spender', 'wuxiang.status.ice_followup'];
+    const threats = [...new Set(marked.flatMap(unit => sources.get(unit.id) ?? []))]
+      .map(id => enemies.find(unit => unit.id === id))
+      .filter(unit => unit && !disabled.some(id => has(unit, id)));
+    if (!threats.length && marked.every(unit => sources.get(unit.id)?.every(Boolean))) return 'AUTO';
+    const victim = marked.find(unit => unit.kind === 'player');
+    const petOptions = options.find(entry => entry.unitId !== self.id);
+    const pet = allies.find(unit => unit.id === petOptions?.unitId && unit.ownerId === self.id);
+    if (petOptions && !pet) return 'AUTO';
+    const controls = ['bailu.skill.dingshen', 'bailu.skill.shihun', 'guanghan.skill.freeze',
+      'xiaoyue.skill.elephant_seal', 'wuxiang.skill.burn', 'wuxiang.skill.strike'];
+    let command, focus;
+    if (marked.includes(self) && hero.canDefend) command = { type: 'defend' };
+    if (!command && !hero.restRounds && threats.length) {
+      for (const skillId of controls) {
+        const skill = hero.skills.find(entry => entry.skillId === skillId);
+        if (!skill?.canExecuteNow || !skill.canPreselect || !skill.targetCount) continue;
+        if (skillId === 'xiaoyue.skill.elephant_seal' && !has(self, 'xiaoyue.status.transform')) continue;
+        const targets = threats.filter(unit => skill.selectableTargetIds.includes(unit.id) &&
+          !skill.targetCooldownRemaining?.[unit.id]);
+        if (!targets.length) continue;
+        focus = targets[skillId === 'guanghan.skill.freeze' ? targets.length - 1 : 0];
+        command = { type: 'skill', skillId, targets: [focus.id] };
+        break;
+      }
+    }
+    if (!command && victim && victim.hp < victim.maxHp * 0.75 && !hero.restRounds && hero.protectTargetIds.includes(victim.id) &&
+        !allies.some(unit => unit.ownerId === victim.id && unit.hp >= unit.maxHp * 0.5) &&
+        hero.skills.some(skill => skill.skillId === 'lingxiao.skill.waiting') && self.hp >= self.maxHp * 0.65) {
+      command = { type: 'protect', target: victim.id };
+    }
+    if (!command) return 'AUTO';
+    const group = [{ unitId: self.id, command }];
+    if (petOptions) {
+      let petCommand;
+      if (marked.includes(pet) && petOptions.canDefend) petCommand = { type: 'defend' };
+      else if (marked.includes(self) && !petOptions.restRounds && pet.hp >= pet.maxHp * 0.5 &&
+               petOptions.protectTargetIds.includes(self.id)) petCommand = { type: 'protect', target: self.id };
+      else if (!petOptions.restRounds) {
+        const target = enemies.find(unit => unit !== focus && !has(unit, 'guanghan.status.ice') &&
+          petOptions.attackTargetIds.includes(unit.id));
+        if (target) petCommand = { type: 'attack', target: target.id };
+      }
+      if (!petCommand && petOptions.canDefend) petCommand = { type: 'defend' };
+      if (!petCommand) return 'AUTO';
+      group.push({ unitId: pet.id, command: petCommand });
+    }
+    return group;
+  }
+
+  function guardInvasion(session) {
+    try {
+      const commands = invasionCommands(session);
+      if (commands !== 'AUTO') console.info('[洞府执事·魔眼]', session.round, commands);
+      return commands;
+    } catch (error) {
+      console.warn('[洞府执事·魔眼] 沿用战术', error);
+      return 'AUTO';
+    }
+  }
+
   // 战斗自动模式、古魔续波和讨伐领奖后返回。
   (() => {
     'use strict';
@@ -381,8 +472,7 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
     let initialized, rest = null;
     try { initialized = sessionStorage.getItem(battleKey); } catch {}
     // 同页连战时容器可能复用，换回合时指令栏又会重建。以战斗组件的 session 为准。
-    function battleId(button) {
-      const battle = button.closest('.cv6-battle');
+    function battleSession(battle) {
       if (!battle) return;
       const keys = Object.keys(battle);
       const props = battle[keys.find(k => k.startsWith('__reactProps$'))];
@@ -390,11 +480,43 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
       if (props && fiber?.memoizedProps !== props) fiber = fiber?.alternate;
       for (let node = fiber?.return; node; node = node.return) {
         const session = node.memoizedProps?.session;
-        if (session?.sessionId) return 'session:' + session.sessionId;
+        if (session?.sessionId) return session;
       }
+    }
+    function battleId(button) {
+      const battle = button.closest('.cv6-battle');
+      if (!battle) return;
+      const session = battleSession(battle);
+      if (session) return 'session:' + session.sessionId;
       const path = location.pathname.replace(/\/$/, '');
       return path.startsWith('/game/combat-v6/') ? path : battle;
     }
+    const originalFetch = window.fetch;
+    const decisions = new Map();
+    window.fetch = function(input, init) {
+      if (location.pathname.startsWith('/game/combat-v6/invasion/') &&
+          init?.method === 'POST' && typeof init.body === 'string' && init.body.includes('"AUTO"')) {
+        try {
+          const url = new URL(input, location.href);
+          const body = JSON.parse(init.body);
+          if (body.commands === 'AUTO' && body.requestId && url.href.startsWith(api + '/combat-v6/arena/') && url.pathname.endsWith('/commands')) {
+            const key = url.href + ':' + body.round + ':' + body.requestId;
+            if (!decisions.has(key)) {
+              const session = battleSession(document.querySelector('.cv6-battle'));
+              const matches = session?.round === body.round &&
+                url.href === api + '/combat-v6/arena/' + encodeURIComponent(session.sessionId) + '/commands';
+              decisions.set(key, matches ? guardInvasion(session) : 'AUTO');
+              if (decisions.size > 8) decisions.delete(decisions.keys().next().value);
+            }
+            const commands = decisions.get(key);
+            if (commands !== 'AUTO') init = { ...init, body: JSON.stringify({ ...body, commands }) };
+          }
+        } catch (error) {
+          console.warn('[洞府执事·魔眼] 保留原指令', error);
+        }
+      }
+      return originalFetch.call(this, input, init);
+    };
     function rememberBattle(key) {
       initialized = key;
       if (typeof key === 'string') {
@@ -2357,7 +2479,7 @@ self.onmessage=async(event)=>{try{self.postMessage({result:await solveSealPair(e
         await req(url + '/commands', {
           round: s.round,
           requestId: uid(),
-          commands: 'AUTO',
+          commands: guardInvasion(s),
         });
         sent = s.round;
       }
